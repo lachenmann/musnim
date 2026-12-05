@@ -4,11 +4,13 @@ on:
   push:
     paths:
       - "extensions/musnim/**"
+      - "scripts/**"
       - "projects/ZAR-001/**"
       - ".github/workflows/musnim-unit-tests.yml"
   pull_request:
     paths:
       - "extensions/musnim/**"
+      - "scripts/**"
       - "projects/ZAR-001/**"
       - ".github/workflows/musnim-unit-tests.yml"
   workflow_dispatch:
@@ -40,7 +42,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $scripts = @("scripts/bootstrap_windows.ps1", "scripts/render_musnim.ps1", "scripts/install_lilypond_windows.ps1", "scripts/install_lilypond_user_windows.ps1")
+          $scripts = @("scripts/bootstrap_windows.ps1", "scripts/render_musnim.ps1", "scripts/install_lilypond_windows.ps1", "scripts/install_lilypond_user_windows.ps1", "scripts/render_score_drawing_fresh.ps1")
           foreach ($script in $scripts) {
             $tokens = $null
             $errors = $null
@@ -52,6 +54,12 @@ jobs:
               exit 1
             }
           }
+      - name: Check shell script syntax
+        if: runner.os != 'Windows'
+        run: |
+          for script in scripts/bootstrap_unix.sh scripts/render_musnim.sh; do
+            bash -n "$script"
+          done
       - name: Run Musnim unit tests
         run: python -m pytest -c extensions/musnim/pyproject.toml extensions/musnim/tests -q
 # Render validation will require LilyPond, LaTeX, FFmpeg and Manim.

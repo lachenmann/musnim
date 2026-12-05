@@ -10,7 +10,10 @@
 - [x] Manim + LaTeX + FFmpeg probados localmente: 30 animaciones, MP4 480p15 (26-10-2026).
 - [x] Validar técnicamente el MP4 HD con `qa_zar001_video.py`: 79,04 s, 1280×720, 30 fps, H.264/AAC (26-10-2026).
 - [x] Inspección visual de primer y segundo MP4: pentagrama y fórmulas legibles en segundo corte.
-- [ ] Comprobar en el log de render ausencia de advertencias SVG de texto no soportado.
+- [x] Comprobar en el log de render ausencia de advertencias SVG de texto no soportado
+      (macOS 05-12-2026: 0 nodos `<text>` en los SVG y sin advertencias; ver MACOS_SETUP.md).
+- [x] Bootstrap, pruebas, diagnósticos y render completo validados en macOS (05-12-2026).
+- [ ] Repetir el render completo en Linux.
 - [ ] Revisión de PR y merge hacia main.
 - [ ] Notas Obsidian organizadas fuera del repo público.
 
@@ -22,7 +25,8 @@
 - [x] Tercer render generado y QA técnico aprobado en Windows: 42 animaciones, 79,164 s, 1280×720, ~30 fps, H.264/AAC (26-10-2026).
 - [x] Fundidos secuenciales del tercer MP4 revisados: 27–28, 32–33, 65–66 y 71–72 s sin doble exposición.
 - [x] Audio decodificado idéntico en las tres versiones (PCM SHA-256 verificado).
-- [ ] Comprobar ausencia de advertencias SVG de texto en el log completo del tercer render.
+- [x] Comprobar ausencia de advertencias SVG de texto en el log completo del tercer render
+      (re-render 720p30 en macOS, 79,164 s, 05-12-2026).
 - [x] Generar segundo corte de revisión a 720p30 (26-10-2026).
 - [x] Aprobar la maquetación y las transiciones del tercer corte 720p30.
 - [ ] Animación individual de notas y sincronización por eventos musicales antes de plantear el 1080p definitivo.
