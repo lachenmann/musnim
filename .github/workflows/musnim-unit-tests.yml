@@ -54,6 +54,12 @@ jobs:
               exit 1
             }
           }
+      - name: Check shell script syntax
+        if: runner.os != 'Windows'
+        run: |
+          for script in scripts/bootstrap_unix.sh scripts/render_musnim.sh; do
+            bash -n "$script"
+          done
       - name: Run Musnim unit tests
         run: python -m pytest -c extensions/musnim/pyproject.toml extensions/musnim/tests -q
 # Render validation will require LilyPond, LaTeX, FFmpeg and Manim.

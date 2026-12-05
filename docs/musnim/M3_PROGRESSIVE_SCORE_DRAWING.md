@@ -92,6 +92,7 @@ y el cierre.
 - [ ] No se omiten símbolos de LilyPond ni aparecen grupos ajenos.
 - [ ] El MP4 supera el QA de imagen, audio y duración.
 - [ ] Validar en Windows y probar la portabilidad del flujo a macOS/Linux.
+      (Windows 27-10-2026 y macOS 05-12-2026 validados; falta Linux.)
 - [ ] Revisar el video real antes de incorporar el componente al motor
       principal de Musnim.
 
@@ -450,7 +451,8 @@ Sol4 11–14 s y Do5 14–20 s.
 - [x] Piloto M3.1 aceptado visual y técnicamente en Windows.
 - [ ] Extender la asociación de múltiples líneas adicionales a
   varias cabezas, acordes, voces y sistemas.
-- [ ] Repetir render gráfico completo en macOS y Linux.
+- [x] Repetir render gráfico completo en macOS (05-12-2026, ver MACOS_SETUP.md).
+- [ ] Repetir render gráfico completo en Linux.
 
 El alcance aprobado corresponde al piloto de una voz Do–Sol–Do.
 La transcripción orquestal de los compases 1–21 de Strauss es

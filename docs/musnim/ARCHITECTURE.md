@@ -48,5 +48,7 @@ sus proporciones exactas a una ejecución orquestal.
 - Cotejar compases 1–21 de la partitura de Joseph Aibl.
 - Construir eventos musicales tipados y relaciones partitura/tiempo.
 - Primer MP4 de prueba producido en Windows (480p15; 30 animaciones).
-- Auditar visualmente los nodos SVG `<text>` omitidos por Manim 0.22.0.
-- Probar el render en macOS y Linux.
+- Auditar visualmente los nodos SVG `<text>` omitidos por Manim 0.22.0
+  (los SVG actuales de ZAR-001 no contienen `<text>`; volver a comprobarlo
+  cuando la partitura incluya letra, dinámicas o indicaciones textuales).
+- Render validado en macOS (05-12-2026); falta probarlo en Linux.
