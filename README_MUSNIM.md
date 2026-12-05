@@ -38,7 +38,8 @@ de notas siguen siendo hitos separados.
 - scripts: preparación del entorno y comandos de render.
 - .github/workflows: pruebas unitarias multiplataforma.
 
-Leer docs/musnim/WINDOWS_SETUP.md para preparar el fork en Windows.
+Leer docs/musnim/WINDOWS_SETUP.md para preparar el fork en Windows y
+docs/musnim/MACOS_SETUP.md para macOS (scripts/bootstrap_unix.sh).
 
 La biblioteca Obsidian personal y los PDFs protegidos están fuera
 del repositorio público. Se conservan todas las licencias de Manim
