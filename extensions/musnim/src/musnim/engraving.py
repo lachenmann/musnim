@@ -27,6 +27,10 @@ def _locate_lilypond(explicit: str | None) -> str:
     return str(executable)
 
 
+def _lilypond_include_dir() -> Path:
+    return Path(__file__).resolve().parent / "lilypond"
+
+
 @dataclass(frozen=True)
 class LilyPondRenderer:
     executable: str | None = None
@@ -39,15 +43,23 @@ class LilyPondRenderer:
         output_dir = Path(destination).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
         executable = _locate_lilypond(self.executable)
-        checksum = hashlib.sha256(score.read_bytes()).hexdigest()[:12]
+        hasher = hashlib.sha256(score.read_bytes())
+        include_dir = _lilypond_include_dir()
+        musnim_ily = include_dir / "musnim.ily"
+        if musnim_ily.is_file() and b"musnim.ily" in score.read_bytes():
+            hasher.update(musnim_ily.read_bytes())
+        checksum = hasher.hexdigest()[:12]
         base = output_dir / f"{score.stem}-{checksum}"
+        cropped = base.with_suffix(".cropped.svg")
         expected = base.with_suffix(".svg")
+        if cropped.is_file() and cropped.stat().st_size:
+            return cropped
         if expected.is_file() and expected.stat().st_size:
             return expected
-        command = [
-            executable, "-fsvg", "-dcrop", "-dno-point-and-click",
-            "-o", str(base), str(score),
-        ]
+        command = [executable, "-fsvg", "-dcrop", "-dno-point-and-click"]
+        if include_dir.is_dir():
+            command.extend(["-I", str(include_dir)])
+        command.extend(["-o", str(base), str(score)])
         try:
             result = subprocess.run(
                 command, capture_output=True, text=True,

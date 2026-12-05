@@ -2,7 +2,7 @@ from fractions import Fraction
 import pytest
 
 from musnim.ratios import (
-    cents, fifth_chain, reduce_octave, monochord_frequency_ratios,
+    cents, fifth_chain, pitch_to_ratio, reduce_octave, monochord_frequency_ratios,
     PYTHAGOREAN, JUST, syntonic_comma,
 )
 
@@ -48,3 +48,21 @@ def test_invalid_ratios():
             reduce_octave(ratio)
     with pytest.raises(TypeError):
         fifth_chain(3.5)
+
+
+def test_pitch_to_ratio_exact_just_and_pythagorean():
+    assert pitch_to_ratio("C4") == Fraction(1, 1)
+    assert pitch_to_ratio("G4") == Fraction(3, 2)
+    assert pitch_to_ratio("E4", tuning="just") == Fraction(5, 4)
+    assert pitch_to_ratio("Eb4", tuning="just") == Fraction(6, 5)
+    assert pitch_to_ratio("E4", tuning="pythagorean") == Fraction(81, 64)
+    assert pitch_to_ratio("Eb4", tuning="pythagorean") == Fraction(32, 27)
+    assert pitch_to_ratio("C2") == Fraction(1, 4)
+    assert pitch_to_ratio("C6") == Fraction(4, 1)
+    assert pitch_to_ratio("A3") == Fraction(5, 6)
+    assert pitch_to_ratio("A5") == Fraction(10, 3)
+
+    with pytest.raises(ValueError):
+        pitch_to_ratio("H4")
+    with pytest.raises(ValueError):
+        pitch_to_ratio("C4", tuning="unknown")

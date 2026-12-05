@@ -61,3 +61,33 @@ def test_rejects_negative_or_zero_timing_parameters():
         make_note_schedule(score_events(), seconds_per_beat=0)
     with pytest.raises(LilyPondError, match="temporales"):
         make_note_schedule(score_events(), lead_in_seconds=-3)
+
+
+def test_polyphonic_schedule_supports_chords_and_extended_pitches(tmp_path):
+    events = (
+        NoteEvent("b-1", "C2", 0, 2, staff="lh", voice="bass", chord_id="ch-1"),
+        NoteEvent("b-2", "C3", 0, 2, staff="lh", voice="bass", chord_id="ch-1"),
+        NoteEvent("s-1", "E4", 0, 1, staff="rh", voice="soprano"),
+        NoteEvent("s-2", "Eb4", 1, 1, staff="rh", voice="soprano"),
+    )
+    schedule = make_note_schedule(
+        events,
+        lead_in_seconds=2.0,
+        seconds_per_beat=2.0,
+        polyphonic=True,
+        tuning="just",
+    )
+    assert [(n.event.id, n.start_seconds, n.end_seconds) for n in schedule] == [
+        ("b-1", 2.0, 6.0),
+        ("b-2", 2.0, 6.0),
+        ("s-1", 2.0, 4.0),
+        ("s-2", 4.0, 6.0),
+    ]
+    wav_path = synthesize_scheduled_notes(
+        tmp_path / "poly.wav",
+        schedule,
+        sample_rate=8000,
+        include_low_c_intro=False,
+    )
+    with wave.open(str(wav_path), "rb") as stream:
+        assert stream.getnframes() == 6 * 8000

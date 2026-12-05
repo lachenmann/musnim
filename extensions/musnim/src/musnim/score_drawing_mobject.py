@@ -1,0 +1,238 @@
+"""Manim musical score with separately selectable LilyPond graphic layers."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+from .engraving import LilyPondError
+from .ledger_lines import (
+    BoundingBox,
+    LedgerAssociation,
+    LedgerSegment,
+    LedgerSpannerGroup,
+    NoteGraphic,
+    StaffRegion,
+    associate_ledgers,
+)
+from .score_layers import (
+    ScoreGraphic,
+    read_score_layers,
+    require_score_layer,
+    select_score_layers,
+)
+from .semantic_mobject import SemanticScore
+
+
+def _mobject_bbox(mob) -> BoundingBox:
+    return BoundingBox(
+        x_min=float(mob.get_left()[0]),
+        x_max=float(mob.get_right()[0]),
+        y_min=float(mob.get_bottom()[1]),
+        y_max=float(mob.get_top()[1]),
+    )
+
+
+class DrawingScore(SemanticScore):
+    """A score whose staves, clefs, meters, ledgers, stems, accidentals, and
+    barlines can be animated individually across chords, voices, and systems.
+
+    Each SVG graphical ID resolves to its actual VMobjects, including
+    their parent transformations. The entire score remains LilyPond-made.
+    """
+
+    def __init__(self, file_name: str | Path, **kwargs):
+        self.score_layers = read_score_layers(file_name)
+        super().__init__(file_name, **kwargs)
+
+    def _resolve_graphic(self, ref: ScoreGraphic):
+        graphic_id = ref.svg_id
+        group = self.id_to_vgroup_dict.get(graphic_id)
+        if group is not None and len(group.get_all_points()) > 0:
+            return group
+
+        shape = self._shapes_by_svg_id.get(graphic_id)
+        if shape is not None and shape.has_points():
+            return shape
+        raise LilyPondError(
+            f"Elemento {ref.role} (owner={ref.owner}) sin geometría "
+            f"Manim: SVG id={graphic_id}. Ejecuta "
+            "scripts/inspect_score_drawing.py."
+        )
+
+    def layer(
+        self,
+        role: str,
+        *,
+        owner: str | None = None,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+    ):
+        """Find a single engraved component by its LilyPond metadata."""
+        ref = require_score_layer(
+            self.score_layers,
+            role,
+            owner=owner,
+            staff=staff,
+            voice=voice,
+            system=system,
+        )
+        return self._resolve_graphic(ref)
+
+    def layers(
+        self,
+        role: str | None = None,
+        *,
+        owner: str | None = None,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+    ) -> tuple:
+        """Find all engraved components matching the given semantic filters."""
+        refs = select_score_layers(
+            self.score_layers,
+            role,
+            owner=owner,
+            staff=staff,
+            voice=voice,
+            system=system,
+        )
+        return tuple(self._resolve_graphic(ref) for ref in refs)
+
+    def systems(self) -> tuple[int, ...]:
+        """Return sorted distinct system numbers declared in the SVG."""
+        found = {
+            part.system for part in self.score_layers if part.system is not None
+        }
+        found.update(
+            ref.system for ref in self.note_refs.values() if ref.system is not None
+        )
+        return tuple(sorted(found))
+
+    def stem_for_note(self, musical_id: str):
+        """Return the stem attached to musical_id (solo or chord), or None for whole notes."""
+        refs = select_score_layers(self.score_layers, "stem", owner=musical_id)
+        if not refs:
+            return None
+        if len(refs) > 1:
+            raise LilyPondError(
+                f"Múltiples plicas asociadas a la nota {musical_id}: "
+                f"{[r.svg_id for r in refs]}"
+            )
+        return self._resolve_graphic(refs[0])
+
+    def _dedup_owned_layers(self, role: str, musical_ids: Iterable[str]) -> tuple:
+        seen_ids: set[str] = set()
+        result = []
+        for musical_id in musical_ids:
+            for ref in select_score_layers(self.score_layers, role, owner=musical_id):
+                if ref.svg_id not in seen_ids:
+                    seen_ids.add(ref.svg_id)
+                    result.append(self._resolve_graphic(ref))
+        return tuple(result)
+
+    def stems_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated stems for a chord or simultaneous group of notes."""
+        return self._dedup_owned_layers("stem", musical_ids)
+
+    def flags_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated flags for a chord or simultaneous group of notes."""
+        return self._dedup_owned_layers("flag", musical_ids)
+
+    def accidentals_for_note(self, musical_id: str) -> tuple:
+        """Return accidental graphic(s) owned by a single notehead."""
+        return self._dedup_owned_layers("accidental", (musical_id,))
+
+    def accidentals_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated accidental graphics for a group of notes."""
+        return self._dedup_owned_layers("accidental", musical_ids)
+
+    def _ledger_segments_by_spanner(self) -> tuple[list[LedgerSpannerGroup], dict[tuple[str, int], object]]:
+        spanners: list[LedgerSpannerGroup] = []
+        mobjects: dict[tuple[str, int], object] = {}
+        for ref in select_score_layers(self.score_layers, "ledger"):
+            group = self._resolve_graphic(ref)
+            leaves = tuple(group.family_members_with_points())
+            segments: list[LedgerSegment] = []
+            for idx, leaf in enumerate(leaves):
+                seg = LedgerSegment(
+                    spanner_id=ref.svg_id,
+                    index=idx,
+                    bbox=_mobject_bbox(leaf),
+                )
+                segments.append(seg)
+                mobjects[(ref.svg_id, idx)] = leaf
+            spanners.append(
+                LedgerSpannerGroup(
+                    svg_id=ref.svg_id,
+                    segments=tuple(segments),
+                    staff=ref.staff,
+                    system=ref.system,
+                )
+            )
+        return spanners, mobjects
+
+    def ledger_association(
+        self,
+        *,
+        staff_by_note: Mapping[str, str] | None = None,
+    ) -> tuple[LedgerAssociation, dict[tuple[str, int], object]]:
+        """Compute exact notehead-to-ledger-line associations across all staves and systems."""
+        staves = [
+            StaffRegion(
+                svg_id=ref.svg_id,
+                bbox=_mobject_bbox(self._resolve_graphic(ref)),
+                staff=ref.staff,
+                system=ref.system,
+            )
+            for ref in select_score_layers(self.score_layers, "staff")
+        ]
+        spanners, mobjects = self._ledger_segments_by_spanner()
+        notes = []
+        for musical_id, ref in self.note_refs.items():
+            head = self.note(musical_id)
+            staff = ref.staff
+            if staff_by_note and musical_id in staff_by_note:
+                override_staff = staff_by_note[musical_id]
+                if staff and override_staff and staff != override_staff:
+                    raise LilyPondError(
+                        f"Pentagrama incoherente en {musical_id}: "
+                        f"SVG={staff!r}, mapa={override_staff!r}"
+                    )
+                staff = override_staff
+            notes.append(
+                NoteGraphic(
+                    musical_id=musical_id,
+                    bbox=_mobject_bbox(head),
+                    staff=staff,
+                    voice=ref.voice,
+                    system=ref.system,
+                )
+            )
+        return associate_ledgers(staves, spanners, notes), mobjects
+
+    def ledgers_for_note(
+        self,
+        musical_id: str,
+        *,
+        staff_by_note: Mapping[str, str] | None = None,
+    ) -> tuple:
+        """Return individual Manim ledger-line VMobjects for one notehead."""
+        assoc, mobjects = self.ledger_association(staff_by_note=staff_by_note)
+        return tuple(
+            mobjects[(seg.spanner_id, seg.index)]
+            for seg in assoc.ledgers_for_note(musical_id)
+        )
+
+    def ledgers_for_notes(
+        self,
+        musical_ids: Iterable[str],
+        *,
+        staff_by_note: Mapping[str, str] | None = None,
+    ) -> tuple:
+        """Return deduplicated Manim ledger-line VMobjects for a chord or voice group."""
+        assoc, mobjects = self.ledger_association(staff_by_note=staff_by_note)
+        return tuple(
+            mobjects[(seg.spanner_id, seg.index)]
+            for seg in assoc.ledgers_for_notes(musical_ids)
+        )
