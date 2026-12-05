@@ -16,6 +16,7 @@ import numpy as np
 
 from .audio import BASE_C4_HZ
 from .engraving import LilyPondError
+from .ratios import pitch_to_ratio
 from .semantic_notes import NoteEvent
 
 # The first scene only covers the three pitches in the Naturmotiv.
@@ -43,8 +44,10 @@ def make_note_schedule(
     *,
     lead_in_seconds: float = 8.0,
     seconds_per_beat: float = 3.0,
+    polyphonic: bool = False,
+    tuning: str = "pilot",
 ) -> tuple[ScheduledNote, ...]:
-    """Produce a time-and-frequency contract for one monophonic scene."""
+    """Produce a time-and-frequency contract for monophonic or polyphonic scenes."""
     if (
         not isfinite(lead_in_seconds) or lead_in_seconds < 0
         or not isfinite(seconds_per_beat) or seconds_per_beat <= 0
@@ -55,14 +58,20 @@ def make_note_schedule(
 
     result: list[ScheduledNote] = []
     for event in events:
-        ratio = _PITCH_RATIOS.get(event.pitch)
-        if ratio is None:
-            raise LilyPondError(f"Altura fuera del piloto: {event.pitch}")
+        if tuning == "pilot":
+            ratio = _PITCH_RATIOS.get(event.pitch)
+            if ratio is None:
+                raise LilyPondError(f"Altura fuera del piloto: {event.pitch}")
+        else:
+            try:
+                ratio = pitch_to_ratio(event.pitch, tuning=tuning)
+            except ValueError as error:
+                raise LilyPondError(str(error)) from error
         start = lead_in_seconds + event.onset_beats * seconds_per_beat
         duration = event.duration_beats * seconds_per_beat
         if duration <= 0 or not isfinite(start) or not isfinite(duration):
             raise LilyPondError(f"Duración inválida de {event.id}")
-        if result and start < result[-1].end_seconds - 1e-7:
+        if not polyphonic and result and start < result[-1].end_seconds - 1e-7:
             raise LilyPondError(
                 f"El piloto es monofónico: eventos superpuestos en {event.id}"
             )

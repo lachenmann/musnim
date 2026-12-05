@@ -4,7 +4,11 @@ from pathlib import Path
 import pytest
 
 from musnim.engraving import LilyPondError
-from musnim.score_layers import read_score_layers, require_score_layer
+from musnim.score_layers import (
+    read_score_layers,
+    require_score_layer,
+    select_score_layers,
+)
 
 
 def svg(tmp_path, source):
@@ -125,3 +129,41 @@ def test_ledger_spanner_is_staff_level_and_selectable(tmp_path):
     layer = require_score_layer(layers, "ledger")
     assert layer.svg_id == "draw-ledgers"
     assert layer.owner is None
+
+
+def test_chord_shared_stem_owners_and_multi_staff_system_filters(tmp_path):
+    document = (
+        '<svg>'
+        '<g id="st-rh-1" data-musnim-role="staff" data-musnim-staff="rh" data-musnim-system="1"/>'
+        '<g id="st-lh-1" data-musnim-role="staff" data-musnim-staff="lh" data-musnim-system="1"/>'
+        '<g id="st-rh-2" data-musnim-role="staff" data-musnim-staff="rh" data-musnim-system="2"/>'
+        '<g id="stem-ch" data-musnim-role="stem" data-musnim-owner="s-1,s-2" '
+        '   data-musnim-staff="rh" data-musnim-voice="soprano" data-musnim-system="1"/>'
+        '</svg>'
+    )
+    layers = read_score_layers(svg(tmp_path, document))
+    assert len(select_score_layers(layers, "staff")) == 3
+    assert len(select_score_layers(layers, "staff", staff="rh")) == 2
+    assert require_score_layer(layers, "staff", staff="rh", system=2).svg_id == "st-rh-2"
+
+    stem = require_score_layer(layers, "stem", owner="s-1")
+    assert stem.svg_id == "stem-ch"
+    assert stem.owners == ("s-1", "s-2")
+    assert require_score_layer(layers, "stem", owner="s-2") == stem
+    assert stem.voice == "soprano"
+    assert stem.system == 1
+
+
+def test_invalid_multi_owner_or_system_metadata_rejected(tmp_path):
+    with pytest.raises(LilyPondError, match="duplicado"):
+        read_score_layers(
+            svg(tmp_path, '<svg><g id="x" data-musnim-role="stem" data-musnim-owner="a,a"/></svg>')
+        )
+    with pytest.raises(LilyPondError, match="vacío"):
+        read_score_layers(
+            svg(tmp_path, '<svg><g id="x" data-musnim-role="stem" data-musnim-owner="a,,b"/></svg>')
+        )
+    with pytest.raises(LilyPondError, match="Sistema inválido"):
+        read_score_layers(
+            svg(tmp_path, '<svg><g id="x" data-musnim-role="staff" data-musnim-system="0"/></svg>')
+        )
