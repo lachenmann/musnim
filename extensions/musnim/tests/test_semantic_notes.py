@@ -5,7 +5,10 @@ import pytest
 
 from musnim.engraving import LilyPondError
 from musnim.semantic_notes import (
-    matched_svg_notes, read_note_events, read_svg_note_refs,
+    group_events_by_onset,
+    matched_svg_notes,
+    read_note_events,
+    read_svg_note_refs,
 )
 
 
@@ -117,3 +120,45 @@ def test_experimental_scene_parses_without_rendering():
     ast.parse(scene.read_text(encoding="utf-8"), filename=str(scene))
     ast.parse(diagnostic.read_text(encoding="utf-8"), filename=str(diagnostic))
     assert "class SemanticNotesDemo" in scene.read_text(encoding="utf-8")
+
+
+def test_polyphonic_events_with_staff_voice_system_and_onset_grouping(tmp_path):
+    xml = (
+        '<svg>'
+        '<g id="n1" data-musnim-id="s-1" data-musnim-staff="rh" data-musnim-voice="soprano" data-musnim-system="1"/>'
+        '<g id="n2" data-musnim-id="s-2" data-musnim-staff="rh" data-musnim-voice="soprano" data-musnim-system="1"/>'
+        '<g id="n3" data-musnim-id="b-1" data-musnim-staff="lh" data-musnim-voice="bass" data-musnim-system="1"/>'
+        '</svg>'
+    )
+    manifest = fixture_events(
+        tmp_path,
+        [
+            {"id": "s-1", "pitch": "A5", "onset_beats": 0, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "ch-1"},
+            {"id": "s-2", "pitch": "C6", "onset_beats": 0, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "ch-1"},
+            {"id": "b-1", "pitch": "C2", "onset_beats": 2, "duration_beats": 2, "staff": "lh", "voice": "bass"},
+        ],
+    )
+    linked = matched_svg_notes(fixture_svg(tmp_path, xml), manifest)
+    assert [(e.id, r.staff, r.voice, r.system) for e, r in linked] == [
+        ("s-1", "rh", "soprano", 1),
+        ("s-2", "rh", "soprano", 1),
+        ("b-1", "lh", "bass", 1),
+    ]
+    groups = group_events_by_onset(tuple(e for e, _ in linked))
+    assert [(onset, [e.id for e in items]) for onset, items in groups] == [
+        (0.0, ["s-1", "s-2"]),
+        (2.0, ["b-1"]),
+    ]
+
+
+def test_mismatched_staff_between_manifest_and_svg_rejected(tmp_path):
+    svg = fixture_svg(
+        tmp_path,
+        '<svg><g id="n1" data-musnim-id="c-1" data-musnim-staff="rh"/></svg>',
+    )
+    manifest = fixture_events(
+        tmp_path,
+        [{"id": "c-1", "pitch": "C4", "onset_beats": 0, "duration_beats": 1, "staff": "lh"}],
+    )
+    with pytest.raises(LilyPondError, match="Pentagrama incoherente"):
+        matched_svg_notes(svg, manifest)

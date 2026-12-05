@@ -2,7 +2,8 @@
 
 LilyPond provides SVG groups for musical grobs through output-attributes.
 A note uses data-musnim-id; other grobs use data-musnim-role and may
-declare an owner that connects a stem to its particular note event.
+declare one or more owners (comma-separated for shared chord stems),
+as well as optional staff, voice, and system identifiers.
 """
 from __future__ import annotations
 
@@ -13,6 +14,35 @@ import xml.etree.ElementTree as ET
 from .engraving import LilyPondError
 
 
+def _parse_owners(raw: str | None, graphic_id: str) -> str | None:
+    if raw is None:
+        return None
+    parts = [token.strip() for token in raw.split(",")]
+    if not parts or any(not token for token in parts):
+        raise LilyPondError(f"Propietario musical vacío: {graphic_id}")
+    if len(parts) != len(set(parts)):
+        raise LilyPondError(f"Propietario musical duplicado en {graphic_id}: {raw}")
+    return ",".join(parts)
+
+
+def _parse_optional_label(raw: str | None, attr: str, graphic_id: str) -> str | None:
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value:
+        raise LilyPondError(f"Atributo {attr} vacío: {graphic_id}")
+    return value
+
+
+def _parse_optional_system(raw: str | None, graphic_id: str) -> int | None:
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text.isdigit() or int(text) < 1:
+        raise LilyPondError(f"Sistema inválido en {graphic_id}: {raw!r}")
+    return int(text)
+
+
 @dataclass(frozen=True)
 class ScoreGraphic:
     """A selectable LilyPond engraved element."""
@@ -20,6 +50,16 @@ class ScoreGraphic:
     role: str
     svg_id: str
     owner: str | None = None
+    staff: str | None = None
+    voice: str | None = None
+    system: int | None = None
+
+    @property
+    def owners(self) -> tuple[str, ...]:
+        """Individual musical event IDs attached to this graphic (1 for solo, N for chords)."""
+        if self.owner is None:
+            return ()
+        return tuple(token.strip() for token in self.owner.split(",") if token.strip())
 
 
 def read_score_layers(source: str | Path) -> tuple[ScoreGraphic, ...]:
@@ -46,12 +86,40 @@ def read_score_layers(source: str | Path) -> tuple[ScoreGraphic, ...]:
             )
         if graphic_id in known_ids:
             raise LilyPondError(f"ID gráfico duplicado: {graphic_id}")
-        owner = element.attrib.get("data-musnim-owner")
-        if owner is not None and not owner:
-            raise LilyPondError(f"Propietario musical vacío: {graphic_id}")
-        result.append(ScoreGraphic(role, graphic_id, owner))
+        owner = _parse_owners(element.attrib.get("data-musnim-owner"), graphic_id)
+        staff = _parse_optional_label(
+            element.attrib.get("data-musnim-staff"), "data-musnim-staff", graphic_id
+        )
+        voice = _parse_optional_label(
+            element.attrib.get("data-musnim-voice"), "data-musnim-voice", graphic_id
+        )
+        system = _parse_optional_system(
+            element.attrib.get("data-musnim-system"), graphic_id
+        )
+        result.append(ScoreGraphic(role, graphic_id, owner, staff, voice, system))
         known_ids.add(graphic_id)
     return tuple(result)
+
+
+def select_score_layers(
+    layers: tuple[ScoreGraphic, ...],
+    role: str | None = None,
+    *,
+    owner: str | None = None,
+    staff: str | None = None,
+    voice: str | None = None,
+    system: int | None = None,
+) -> tuple[ScoreGraphic, ...]:
+    """Return all layers matching the given semantic metadata filters."""
+    return tuple(
+        part
+        for part in layers
+        if (role is None or part.role == role)
+        and (owner is None or owner in part.owners)
+        and (staff is None or part.staff == staff)
+        and (voice is None or part.voice == voice)
+        and (system is None or part.system == system)
+    )
 
 
 def require_score_layer(
@@ -59,15 +127,18 @@ def require_score_layer(
     role: str,
     *,
     owner: str | None = None,
+    staff: str | None = None,
+    voice: str | None = None,
+    system: int | None = None,
 ) -> ScoreGraphic:
-    """Return exactly one layer matching the semantic role and owner."""
-    matches = [
-        part for part in layers
-        if part.role == role and (owner is None or part.owner == owner)
-    ]
+    """Return exactly one layer matching the semantic role and filters."""
+    matches = select_score_layers(
+        layers, role, owner=owner, staff=staff, voice=voice, system=system
+    )
     if len(matches) != 1:
         raise LilyPondError(
             f"Se esperaba exactamente un elemento SVG para "
-            f"{role} (owner={owner!r}); encontrados: {len(matches)}"
+            f"{role} (owner={owner!r}, staff={staff!r}, voice={voice!r}, "
+            f"system={system!r}); encontrados: {len(matches)}"
         )
     return matches[0]
