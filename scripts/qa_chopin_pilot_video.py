@@ -5,6 +5,10 @@ import array
 import math
 from pathlib import Path
 import subprocess
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from musnim.video_qa import VideoQAError, assess_media, inspect_with_ffprobe
 

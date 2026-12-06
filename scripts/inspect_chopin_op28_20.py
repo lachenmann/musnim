@@ -1,5 +1,9 @@
 """Validate F. Chopin Prelude Op. 28 No. 20 (mm. 1-5) Layer A + Layer B SVG & auto-JSON."""
 from pathlib import Path
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from musnim import LilyPondRenderer, count_svg_text_nodes
 from musnim.score_drawing_mobject import DrawingScore
