@@ -42,7 +42,9 @@ def inspect_with_ffprobe(video: str | Path) -> dict:
                 "-show_entries", "format=duration",
                 "-of", "json", str(path),
             ],
-            capture_output=True, text=True, check=False, timeout=45,
+            capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+            check=False, timeout=45,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise VideoQAError(f"Error ejecutando FFprobe: {exc}") from exc

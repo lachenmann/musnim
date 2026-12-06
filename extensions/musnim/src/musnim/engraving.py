@@ -21,7 +21,36 @@ from .svg_text import OUTLINER_VERSION, count_svg_text_nodes, outline_svg_text
 
 
 def _locate_lilypond(explicit: str | None) -> str:
-    executable = explicit or os.environ.get("MUSNIM_LILYPOND") or shutil.which("lilypond")
+    if explicit is not None:
+        cleaned = str(explicit).strip().strip("'\"")
+        candidate = Path(cleaned)
+        if candidate.is_dir():
+            for exe_name in ("lilypond.exe", "lilypond"):
+                nested = candidate / exe_name
+                if nested.is_file():
+                    return str(nested)
+        return cleaned
+
+    env_raw = os.environ.get("MUSNIM_LILYPOND")
+    if env_raw:
+        cleaned = env_raw.strip().strip("'\"")
+        candidate = Path(cleaned)
+        if candidate.is_dir():
+            for exe_name in ("lilypond.exe", "lilypond"):
+                nested = candidate / exe_name
+                if nested.is_file():
+                    return str(nested)
+        if candidate.is_file():
+            return str(candidate)
+        resolved = shutil.which(cleaned)
+        if resolved:
+            return resolved
+        raise LilyPondError(
+            f"MUSNIM_LILYPOND apunta a un ejecutable inexistente: {cleaned!r}. "
+            "Verifica la ruta configurada (en Windows ej. D:\\Herramientas\\lilypond-2.26.0\\bin\\lilypond.exe)."
+        )
+
+    executable = shutil.which("lilypond")
     if not executable:
         raise LilyPondError(
             "LilyPond no está disponible. Instala LilyPond 2.26 y configura "
@@ -108,6 +137,7 @@ class LilyPondRenderer:
         try:
             result = subprocess.run(
                 command, capture_output=True, text=True,
+                encoding="utf-8", errors="replace",
                 timeout=self.timeout_seconds, check=False,
             )
         except (FileNotFoundError, OSError, subprocess.TimeoutExpired) as error:
