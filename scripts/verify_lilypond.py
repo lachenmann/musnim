@@ -5,6 +5,11 @@ order describes graphics and can differ from the chronological note order.
 """
 import json
 from pathlib import Path
+import sys
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from musnim import (
     LilyPondError, LilyPondRenderer, semantic_note_ids, validate_note_coverage,

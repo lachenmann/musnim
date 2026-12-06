@@ -110,3 +110,19 @@ def test_locate_lilypond_respects_musnim_lilypond_env_priority(tmp_path: Path, m
     monkeypatch.setenv("MUSNIM_LILYPOND", str(missing_path))
     with pytest.raises(LilyPondError, match="inexistente"):
         _locate_lilypond(None)
+
+
+def test_verify_platform_parity_subprocess_env_forces_utf8():
+    import importlib.util
+
+    script_path = Path(__file__).resolve().parents[3] / "scripts" / "verify_platform_parity.py"
+    spec = importlib.util.spec_from_file_location("verify_platform_parity", script_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    env = module.subprocess_utf8_env({"PATH": "/usr/bin"})
+    assert env["PYTHONUTF8"] == "1"
+    assert env["PYTHONIOENCODING"] == "utf-8"
+    assert env["PATH"] == "/usr/bin"
+

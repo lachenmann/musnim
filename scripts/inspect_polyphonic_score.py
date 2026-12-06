@@ -1,6 +1,11 @@
 """Validate polyphonic M3.2 LilyPond SVG layers, systems, stems, accidentals, and ledgers."""
 from pathlib import Path
+import sys
 from xml.etree import ElementTree as ET
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from musnim import LilyPondRenderer
 from musnim.score_drawing_mobject import DrawingScore

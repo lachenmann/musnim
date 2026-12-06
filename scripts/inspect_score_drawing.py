@@ -1,7 +1,12 @@
 """Validate LilyPond 2.26 SVG grob roles and Manim geometry before rendering."""
 from pathlib import Path
 from collections import Counter
+import sys
 from xml.etree import ElementTree as ET
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from musnim import LilyPondRenderer
 from musnim.score_layers import read_score_layers

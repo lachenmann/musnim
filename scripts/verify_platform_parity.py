@@ -18,14 +18,24 @@ from datetime import datetime, timezone
 import importlib
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import shutil
 import subprocess
 import sys
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def subprocess_utf8_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a subprocess environment forcing UTF-8 I/O on Windows pipes."""
+    env = dict(os.environ if base_env is None else base_env)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
 
 ROOT = Path(__file__).resolve().parents[1]
 MUSNIM_SRC = ROOT / "extensions" / "musnim" / "src"
@@ -102,6 +112,7 @@ def _cmd_first_line(cmd: list[str]) -> str | None:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=subprocess_utf8_env(),
             timeout=20,
             check=False,
         )
@@ -171,6 +182,7 @@ def _run_step(cmd: list[str], *, cwd: Path = ROOT, timeout: int = 300) -> dict:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=subprocess_utf8_env(),
         timeout=timeout,
         check=False,
     )
