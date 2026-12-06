@@ -20,11 +20,13 @@ from manim import (
     FadeIn,
     FadeOut,
     GOLD_C,
+    LaggedStart,
     Line,
     Scene,
     WHITE,
 )
 
+from .engraving import LilyPondError
 from .note_event_audio import (
     DYNAMIC_GAIN_MULTIPLIERS,
     _gain_multiplier_for_span,
@@ -35,6 +37,13 @@ from .score_drawing_mobject import DrawingScore
 from .selection import ScoreSelection
 from .semantic_notes import DynamicEvent, NoteEvent, RestEvent
 from .timeline import ScoreTimeline, TimelineStep, frame_locked_step_budget
+from .writing import (
+    build_plan_for_score,
+    calligraphic_draw,
+    ensure_score_styles,
+    hide_mobjects,
+    restore_mobject_style,
+)
 
 
 def bind_views(
@@ -265,22 +274,75 @@ class ScorePlayer:
         play_audio: bool = True,
         audio_path: str | Path | None = None,
         draw_progressively: bool = False,
+        mode: str = "highlight",
+        draw_stroke_width: float = 1.55,
+        beam_trigger: str = "first",
         include_dynamics: bool = True,
         max_anim_seconds: float = 0.24,
         on_step: Callable[[TimelineStep, list], None] | None = None,
         views: Iterable[object] | None = None,
         clear_views_on_end: bool = True,
     ) -> ScoreTimeline:
-        """Play the score (or a measure slice) with frame-locked sync, highlights, and cursor."""
+        """Play the score (or a measure slice) with frame-locked sync, highlights, and cursor.
+
+        Parameters
+        ----------
+        mode:
+            ``'highlight'`` (default, full backward compatibility) highlights an already-visible
+            score; ``'draw'`` performs live calligraphic Manim drawing (outline -> fill and
+            directional strokes) synchronized frame-locked with audio and parallel views.
+        """
+        mode_norm = mode.lower().strip()
+        if mode_norm not in {"highlight", "draw"}:
+            raise LilyPondError(
+                f"Modo de ScorePlayer inválido: {mode!r} (usa 'highlight' o 'draw')"
+            )
+        is_calligraphic = mode_norm == "draw"
+
         fps = float(self.scene.camera.frame_rate)
         start_clock = float(self.scene.renderer.time)
         bound_views = tuple(self.views if views is None else views)
+        measure_range = (
+            (start_measure, end_measure if end_measure is not None else start_measure)
+            if start_measure is not None
+            else None
+        )
         timeline = self.build_timeline(
             start_measure=start_measure,
             end_measure=end_measure,
             bpm=bpm,
             lead_in_seconds=start_clock,
         )
+
+        # Prepare calligraphic writing plan and hide upcoming musical layers (leaving frame visible).
+        writing_plan = None
+        mob_by_key: dict[str, object] = {}
+        writing_step_by_beat: dict = {}
+        style_cache = None
+        drawn_plan_keys: set[str] = set()
+        if is_calligraphic:
+            style_cache = ensure_score_styles(self.score)
+            writing_plan, mob_by_key = build_plan_for_score(
+                self.score,
+                self.events,
+                rests=self.rests,
+                order="chronological",
+                beam_trigger=beam_trigger,
+                measure_range=measure_range,
+            )
+            hide_mobjects(
+                (
+                    mob_by_key[layer.key]
+                    for layer in writing_plan.musical_layers
+                    if layer.key in mob_by_key
+                ),
+                style_cache,
+            )
+            writing_step_by_beat = {
+                wstep.beat: wstep
+                for wstep in writing_plan.steps
+                if wstep.beat is not None
+            }
 
         if play_audio:
             wav = self._prepare_audio(
@@ -362,14 +424,66 @@ class ScorePlayer:
                         self.score.note(member_id).animate.set_color(self.base_color)
                     )
 
-            if draw_progressively:
+            if is_calligraphic:
+                attack_by_id = {item.event.id: item.event for item in step.attacks}
+                wstep = writing_step_by_beat.get(step.beat)
+                step_draw_anims: list = []
+                drawn_note_ids_this_step: set[str] = set()
+                if wstep is not None:
+                    for pl in wstep.layers:
+                        if pl.key in drawn_plan_keys:
+                            continue
+                        mob = mob_by_key.get(pl.key)
+                        if mob is None:
+                            continue
+                        drawn_plan_keys.add(pl.key)
+                        if pl.kind == "notehead" and pl.musical_id in attack_by_id:
+                            color = self.highlight_color_for(attack_by_id[pl.musical_id])
+                            drawn_note_ids_this_step.add(pl.musical_id)
+                            step_draw_anims.append(
+                                calligraphic_draw(
+                                    mob,
+                                    role="notehead",
+                                    target_color=color,
+                                    draw_stroke_width=draw_stroke_width,
+                                    style_cache=style_cache,
+                                    run_time=anim_dur,
+                                )
+                            )
+                        else:
+                            step_draw_anims.append(
+                                calligraphic_draw(
+                                    mob,
+                                    role=pl.role,
+                                    draw_stroke_width=draw_stroke_width,
+                                    style_cache=style_cache,
+                                    run_time=anim_dur,
+                                )
+                            )
+                if step_draw_anims:
+                    if len(step_draw_anims) > 1 and anim_dur >= 0.14:
+                        anims.append(
+                            LaggedStart(
+                                *step_draw_anims, lag_ratio=0.05, run_time=anim_dur
+                            )
+                        )
+                    else:
+                        anims.extend(step_draw_anims)
+                # Fallback highlight for any attack notehead already visible prior to this step
+                for item in step.attacks:
+                    if item.event.id not in drawn_note_ids_this_step:
+                        head = self.score.note(item.event.id)
+                        color = self.highlight_color_for(item.event)
+                        anims.append(head.animate.set_color(color))
+
+            elif draw_progressively:
                 for rest in step.rests:
                     mob = self.score.rest_by_id(rest.id)
                     if id(mob) not in self._drawn_ids:
                         self._drawn_ids.add(id(mob))
                         anims.append(DrawBorderThenFill(mob))
 
-            if step.attacks:
+            if not is_calligraphic and step.attacks:
                 note_ids = [item.event.id for item in step.attacks]
                 if draw_progressively and assoc is not None:
                     for seg in assoc.ledgers_for_notes(note_ids):
@@ -450,10 +564,19 @@ class ScorePlayer:
             if anims:
                 self.scene.play(*anims, run_time=anim_dur)
 
-        # Wait to exact end_seconds and clean up playhead and parallel views.
+        # Wait to exact end_seconds and clean up playhead, views, and final drawn styles.
         tail_gap = timeline.end_seconds - float(self.scene.renderer.time)
         if tail_gap > (0.5 / fps):
             self.scene.wait(tail_gap)
+        if is_calligraphic and writing_plan is not None and style_cache is not None:
+            for pl in writing_plan.musical_layers:
+                mob = mob_by_key.get(pl.key)
+                if mob is not None:
+                    restore_mobject_style(
+                        mob,
+                        style_cache,
+                        color_override=self.base_color if pl.kind == "notehead" else None,
+                    )
         if bound_views and clear_views_on_end:
             empty_state = ActivePitchState.empty(time_seconds=timeline.end_seconds)
             for view in bound_views:
