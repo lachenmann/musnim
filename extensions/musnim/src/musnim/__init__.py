@@ -38,6 +38,13 @@ from .timeline import (
     CursorKeyframe, CursorTrack, ScoreTimeline, TimelineStep,
     frame_locked_step_budget, simulate_frame_locked_clock,
 )
+from .writing_plan import (
+    PlannedLayer,
+    ScoreWritingPlan,
+    WritingStep,
+    build_score_writing_plan,
+    draw_style_for_role,
+)
 
 __version__ = "0.1.0a0"
 
@@ -47,6 +54,13 @@ _LAZY_MANIM_EXPORTS: dict[str, tuple[str, str]] = {
     "TonnetzView": (".views", "TonnetzView"),
     "ScorePlayer": (".playback", "ScorePlayer"),
     "bind_views": (".playback", "bind_views"),
+    "CalligraphicDraw": (".writing", "CalligraphicDraw"),
+    "DirectionalStrokeDraw": (".writing", "DirectionalStrokeDraw"),
+    "WriteScoreFrame": (".writing", "WriteScoreFrame"),
+    "build_plan_for_score": (".writing", "build_plan_for_score"),
+    "calligraphic_draw": (".writing", "calligraphic_draw"),
+    "write_score": (".writing", "write_score"),
+    "write_score_frame": (".writing", "write_score_frame"),
 }
 
 
@@ -77,6 +91,11 @@ __all__ = [
     "build_tonnetz_layout", "detect_triads", "format_pitch_name",
     "midi_to_pitch_class", "parse_scientific_pitch", "pitch_class_name",
     "pitch_to_midi", "pitch_to_pitch_class", "relative_pitch_ratios",
+    "PlannedLayer", "ScoreWritingPlan", "WritingStep",
+    "build_score_writing_plan", "draw_style_for_role",
     "PianoKeyboardView", "PitchClassCircleView", "TonnetzView",
     "ScorePlayer", "bind_views",
+    "CalligraphicDraw", "DirectionalStrokeDraw", "WriteScoreFrame",
+    "build_plan_for_score", "calligraphic_draw", "write_score",
+    "write_score_frame",
 ]
