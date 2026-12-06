@@ -44,7 +44,7 @@ class DrawingScore(SemanticScore):
         self.score_layers = read_score_layers(file_name)
         super().__init__(file_name, **kwargs)
 
-    def _resolve_graphic(self, ref: ScoreGraphic):
+    def _try_resolve_graphic(self, ref: ScoreGraphic):
         graphic_id = ref.svg_id
         group = self.id_to_vgroup_dict.get(graphic_id)
         if group is not None and len(group.get_all_points()) > 0:
@@ -53,9 +53,15 @@ class DrawingScore(SemanticScore):
         shape = self._shapes_by_svg_id.get(graphic_id)
         if shape is not None and shape.has_points():
             return shape
+        return None
+
+    def _resolve_graphic(self, ref: ScoreGraphic):
+        mob = self._try_resolve_graphic(ref)
+        if mob is not None:
+            return mob
         raise LilyPondError(
             f"Elemento {ref.role} (owner={ref.owner}) sin geometría "
-            f"Manim: SVG id={graphic_id}. Ejecuta "
+            f"Manim: SVG id={ref.svg_id}. Ejecuta "
             "scripts/inspect_score_drawing.py."
         )
 
@@ -67,6 +73,8 @@ class DrawingScore(SemanticScore):
         staff: str | None = None,
         voice: str | None = None,
         system: int | None = None,
+        subtype: str | None = None,
+        rest_id: str | None = None,
     ):
         """Find a single engraved component by its LilyPond metadata."""
         ref = require_score_layer(
@@ -76,6 +84,8 @@ class DrawingScore(SemanticScore):
             staff=staff,
             voice=voice,
             system=system,
+            subtype=subtype,
+            rest_id=rest_id,
         )
         return self._resolve_graphic(ref)
 
@@ -87,6 +97,8 @@ class DrawingScore(SemanticScore):
         staff: str | None = None,
         voice: str | None = None,
         system: int | None = None,
+        subtype: str | None = None,
+        rest_id: str | None = None,
     ) -> tuple:
         """Find all engraved components matching the given semantic filters."""
         refs = select_score_layers(
@@ -96,6 +108,8 @@ class DrawingScore(SemanticScore):
             staff=staff,
             voice=voice,
             system=system,
+            subtype=subtype,
+            rest_id=rest_id,
         )
         return tuple(self._resolve_graphic(ref) for ref in refs)
 
@@ -109,6 +123,71 @@ class DrawingScore(SemanticScore):
         )
         return tuple(sorted(found))
 
+    def key_signatures(
+        self, *, staff: str | None = None, system: int | None = None
+    ) -> tuple:
+        """Return engraved KeySignature graphics with visible accidentals.
+
+        C major / A minor emit an empty KeySignature group in LilyPond; those
+        zero-point groups are omitted gracefully.
+        """
+        refs = select_score_layers(
+            self.score_layers, "key", staff=staff, system=system
+        )
+        mobs = (self._try_resolve_graphic(ref) for ref in refs)
+        return tuple(mob for mob in mobs if mob is not None)
+
+    def multi_measure_rests(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+    ) -> tuple:
+        """Return engraved MultiMeasureRest graphics."""
+        return self.layers(
+            "multi-measure-rest", staff=staff, voice=voice, system=system
+        )
+
+    def rests(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+        include_multi_measure: bool = True,
+    ) -> tuple:
+        """Return engraved Rest (and optionally MultiMeasureRest) graphics."""
+        regular = self.layers("rest", staff=staff, voice=voice, system=system)
+        if not include_multi_measure:
+            return regular
+        return regular + self.multi_measure_rests(
+            staff=staff, voice=voice, system=system
+        )
+
+    def rest_by_id(self, rest_id: str):
+        """Return a specific Rest or MultiMeasureRest graphic by its semantic rest ID."""
+        matches = select_score_layers(self.score_layers, rest_id=rest_id)
+        if len(matches) != 1:
+            raise LilyPondError(
+                f"Se esperaba exactamente un silencio con id={rest_id!r}; "
+                f"encontrados: {len(matches)}"
+            )
+        return self._resolve_graphic(matches[0])
+
+    def hairpins(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+        subtype: str | None = None,
+    ) -> tuple:
+        """Return engraved crescendo/decrescendo Hairpin graphics."""
+        return self.layers(
+            "hairpin", staff=staff, voice=voice, system=system, subtype=subtype
+        )
+
     def stem_for_note(self, musical_id: str):
         """Return the stem attached to musical_id (solo or chord), or None for whole notes."""
         refs = select_score_layers(self.score_layers, "stem", owner=musical_id)
@@ -121,11 +200,19 @@ class DrawingScore(SemanticScore):
             )
         return self._resolve_graphic(refs[0])
 
-    def _dedup_owned_layers(self, role: str, musical_ids: Iterable[str]) -> tuple:
+    def _dedup_owned_layers(
+        self,
+        role: str,
+        musical_ids: Iterable[str],
+        *,
+        subtype: str | None = None,
+    ) -> tuple:
         seen_ids: set[str] = set()
         result = []
         for musical_id in musical_ids:
-            for ref in select_score_layers(self.score_layers, role, owner=musical_id):
+            for ref in select_score_layers(
+                self.score_layers, role, owner=musical_id, subtype=subtype
+            ):
                 if ref.svg_id not in seen_ids:
                     seen_ids.add(ref.svg_id)
                     result.append(self._resolve_graphic(ref))
@@ -135,9 +222,47 @@ class DrawingScore(SemanticScore):
         """Return deduplicated stems for a chord or simultaneous group of notes."""
         return self._dedup_owned_layers("stem", musical_ids)
 
+    def beams_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated beams connecting any of the given notes."""
+        return self._dedup_owned_layers("beam", musical_ids)
+
     def flags_for_notes(self, musical_ids: Iterable[str]) -> tuple:
         """Return deduplicated flags for a chord or simultaneous group of notes."""
         return self._dedup_owned_layers("flag", musical_ids)
+
+    def dots_for_note(self, musical_id: str) -> tuple:
+        """Return augmentation dot graphic(s) owned by a notehead or rest ID."""
+        return self._dedup_owned_layers("dots", (musical_id,))
+
+    def dots_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated augmentation dot graphics for a group of notes/rests."""
+        return self._dedup_owned_layers("dots", musical_ids)
+
+    def ties_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated Tie curves attached to any of the given notes."""
+        return self._dedup_owned_layers("tie", musical_ids)
+
+    def slurs_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated Slur curves spanning any of the given notes."""
+        return self._dedup_owned_layers("slur", musical_ids)
+
+    def articulations_for_note(
+        self, musical_id: str, *, subtype: str | None = None
+    ) -> tuple:
+        """Return Script articulation graphic(s) (staccato, accent, tenuto, fermata) for one note."""
+        return self._dedup_owned_layers("articulation", (musical_id,), subtype=subtype)
+
+    def articulations_for_notes(
+        self, musical_ids: Iterable[str], *, subtype: str | None = None
+    ) -> tuple:
+        """Return deduplicated Script articulation graphics for a group of notes."""
+        return self._dedup_owned_layers("articulation", musical_ids, subtype=subtype)
+
+    def hairpins_for_notes(
+        self, musical_ids: Iterable[str], *, subtype: str | None = None
+    ) -> tuple:
+        """Return deduplicated Hairpin graphics associated with any of the given notes."""
+        return self._dedup_owned_layers("hairpin", musical_ids, subtype=subtype)
 
     def accidentals_for_note(self, musical_id: str) -> tuple:
         """Return accidental graphic(s) owned by a single notehead."""
@@ -151,7 +276,9 @@ class DrawingScore(SemanticScore):
         spanners: list[LedgerSpannerGroup] = []
         mobjects: dict[tuple[str, int], object] = {}
         for ref in select_score_layers(self.score_layers, "ledger"):
-            group = self._resolve_graphic(ref)
+            group = self._try_resolve_graphic(ref)
+            if group is None:
+                continue
             leaves = tuple(group.family_members_with_points())
             segments: list[LedgerSegment] = []
             for idx, leaf in enumerate(leaves):

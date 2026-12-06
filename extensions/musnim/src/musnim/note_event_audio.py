@@ -39,6 +39,70 @@ class ScheduledNote:
         return self.start_seconds + self.duration_seconds
 
 
+@dataclass(frozen=True)
+class AudioSpan:
+    """Continuous acoustic tone produced after merging tied continuations."""
+
+    origin_id: str
+    note_ids: tuple[str, ...]
+    start_seconds: float
+    duration_seconds: float
+    frequency_hz: float
+
+    @property
+    def end_seconds(self) -> float:
+        return self.start_seconds + self.duration_seconds
+
+
+def resolve_tied_audio_spans(
+    schedule: tuple[ScheduledNote, ...],
+) -> tuple[AudioSpan, ...]:
+    """Merge tied continuation notes into their origin note's continuous sustain."""
+    by_id = {item.event.id: item for item in schedule}
+    root_by_id: dict[str, str] = {}
+    members_by_root: dict[str, list[ScheduledNote]] = {}
+
+    for item in schedule:
+        nid = item.event.id
+        if item.event.is_tied_continuation:
+            parent_id = item.event.tie_from
+            if parent_id is None or parent_id not in by_id:
+                raise LilyPondError(
+                    f"Nota ligada sin origen en el calendario: {nid} (tie_from={parent_id!r})"
+                )
+            root_id = root_by_id.get(parent_id, parent_id)
+            origin = by_id[root_id]
+            if abs(origin.frequency_hz - item.frequency_hz) > 0.2:
+                raise LilyPondError(
+                    f"Ligadura entre alturas distintas: {root_id} ({origin.event.pitch}) "
+                    f"-> {nid} ({item.event.pitch})"
+                )
+            root_by_id[nid] = root_id
+            members_by_root[root_id].append(item)
+        else:
+            root_by_id[nid] = nid
+            members_by_root[nid] = [item]
+
+    spans: list[AudioSpan] = []
+    for item in schedule:
+        nid = item.event.id
+        if nid not in members_by_root:
+            continue
+        chain = members_by_root[nid]
+        start = chain[0].start_seconds
+        end = max(member.end_seconds for member in chain)
+        spans.append(
+            AudioSpan(
+                origin_id=nid,
+                note_ids=tuple(member.event.id for member in chain),
+                start_seconds=start,
+                duration_seconds=end - start,
+                frequency_hz=chain[0].frequency_hz,
+            )
+        )
+    return tuple(spans)
+
+
 def make_note_schedule(
     events: tuple[NoteEvent, ...],
     *,
@@ -67,8 +131,12 @@ def make_note_schedule(
                 ratio = pitch_to_ratio(event.pitch, tuning=tuning)
             except ValueError as error:
                 raise LilyPondError(str(error)) from error
-        start = lead_in_seconds + event.onset_beats * seconds_per_beat
-        duration = event.duration_beats * seconds_per_beat
+        onset_beats = float(event.onset * 4) if event.onset is not None else event.onset_beats
+        duration_beats = (
+            float(event.duration * 4) if event.duration is not None else event.duration_beats
+        )
+        start = lead_in_seconds + onset_beats * seconds_per_beat
+        duration = duration_beats * seconds_per_beat
         if duration <= 0 or not isfinite(start) or not isfinite(duration):
             raise LilyPondError(f"Duración inválida de {event.id}")
         if not polyphonic and result and start < result[-1].end_seconds - 1e-7:
@@ -122,9 +190,9 @@ def synthesize_scheduled_notes(
     if include_low_c_intro and duration_seconds >= 8.0:
         add_tone(1.0, 6.0, BASE_C4_HZ / 2.0, 0.22)
 
-    for note in schedule:
+    for span in resolve_tied_audio_spans(schedule):
         add_tone(
-            note.start_seconds, note.duration_seconds, note.frequency_hz, 0.28
+            span.start_seconds, span.duration_seconds, span.frequency_hz, 0.28
         )
 
     peak = max(float(np.max(np.abs(samples))), 1.0)

@@ -6,12 +6,14 @@ on:
       - "extensions/musnim/**"
       - "scripts/**"
       - "projects/ZAR-001/**"
+      - "projects/studies/**"
       - ".github/workflows/musnim-unit-tests.yml"
   pull_request:
     paths:
       - "extensions/musnim/**"
       - "scripts/**"
       - "projects/ZAR-001/**"
+      - "projects/studies/**"
       - ".github/workflows/musnim-unit-tests.yml"
   workflow_dispatch:
 
