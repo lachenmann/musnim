@@ -36,6 +36,7 @@ from .pitch_space import ActivePitchState, active_pitch_state_from_step
 from .score_drawing_mobject import DrawingScore
 from .selection import ScoreSelection
 from .semantic_notes import DynamicEvent, NoteEvent, RestEvent
+from .tempo_map import TempoMap
 from .timeline import ScoreTimeline, TimelineStep, frame_locked_step_budget
 from .writing import (
     build_plan_for_score,
@@ -89,8 +90,11 @@ class ScorePlayer:
         rests: Iterable[RestEvent] = (),
         dynamics: Iterable[DynamicEvent] = (),
         bpm: float = 60.0,
+        tempo_map: TempoMap | None = None,
         tuning: str = "just",
         polyphonic: bool = True,
+        timbre: str = "pure",
+        sample_rate: int = 22050,
         voice_colors: Mapping[str, object] | None = None,
         staff_colors: Mapping[str, object] | None = None,
         selection_colors: Iterable[tuple[ScoreSelection, object]] = (),
@@ -98,6 +102,7 @@ class ScorePlayer:
         base_color=WHITE,
         playhead_color=GOLD_C,
         views: Iterable[object] = (),
+        camera: object | None = None,
     ):
         self.scene = scene
         self.score = score
@@ -105,14 +110,18 @@ class ScorePlayer:
         self.rests = tuple(rests)
         self.dynamics = tuple(dynamics)
         self.bpm = float(bpm)
+        self.tempo_map = tempo_map
         self.tuning = tuning
         self.polyphonic = polyphonic
+        self.timbre = timbre
+        self.sample_rate = int(sample_rate)
         self.voice_colors = dict(voice_colors or {})
         self.staff_colors = dict(staff_colors or {})
         self.default_color = default_color
         self.base_color = base_color
         self.playhead_color = playhead_color
         self.views = tuple(views)
+        self.camera = camera
 
         self._selection_color_by_id: dict[str, object] = {}
         for sel, color in selection_colors:
@@ -175,6 +184,7 @@ class ScorePlayer:
         start_measure: int | None = None,
         end_measure: int | None = None,
         bpm: float | None = None,
+        tempo_map: TempoMap | None = None,
         lead_in_seconds: float | None = None,
     ) -> ScoreTimeline:
         measure_range = (
@@ -187,6 +197,7 @@ class ScorePlayer:
             if lead_in_seconds is None
             else float(lead_in_seconds)
         )
+        eff_map = tempo_map if tempo_map is not None else self.tempo_map
         return ScoreTimeline.from_events(
             self.events,
             rests=self.rests,
@@ -195,6 +206,7 @@ class ScorePlayer:
             polyphonic=self.polyphonic,
             tuning=self.tuning,
             measure_range=measure_range,
+            tempo_map=eff_map,
         )
 
     def _prepare_audio(
@@ -205,11 +217,16 @@ class ScorePlayer:
         end_measure: int | None,
         audio_path: str | Path | None,
         include_dynamics: bool,
+        tempo_map: TempoMap | None = None,
+        timbre: str | None = None,
+        sample_rate: int | None = None,
     ) -> Path:
+        eff_timbre = self.timbre if timbre is None else timbre
+        eff_sr = self.sample_rate if sample_rate is None else int(sample_rate)
         if audio_path is None:
             tmp_dir = Path(tempfile.gettempdir()) / "musnim_player_audio"
             tmp_dir.mkdir(parents=True, exist_ok=True)
-            target = tmp_dir / f"playback_{abs(hash((len(timeline.schedule), timeline.bpm, timeline.beat_offset, start_measure, end_measure)))}.wav"
+            target = tmp_dir / f"playback_{abs(hash((len(timeline.schedule), timeline.bpm, timeline.beat_offset, start_measure, end_measure, eff_timbre, eff_sr)))}.wav"
         else:
             target = Path(audio_path)
 
@@ -218,6 +235,7 @@ class ScorePlayer:
             if start_measure is not None
             else None
         )
+        eff_map = tempo_map if tempo_map is not None else self.tempo_map
         audio_timeline = ScoreTimeline.from_events(
             self.events,
             bpm=timeline.bpm,
@@ -225,6 +243,7 @@ class ScorePlayer:
             polyphonic=self.polyphonic,
             tuning=self.tuning,
             measure_range=measure_range,
+            tempo_map=eff_map,
         )
         shifted_dyns: tuple[DynamicEvent, ...] | None = None
         gain_scale = 1.0
@@ -243,6 +262,10 @@ class ScorePlayer:
             )
             if global_max > 0:
                 gain_scale = min(1.0, slice_max / global_max)
+            max_rel_beat = max(
+                float(item.event.onset_exact_beats + item.event.duration_exact_beats)
+                for item in audio_timeline.schedule
+            )
             shifted_dyns = tuple(
                 DynamicEvent(
                     text=d.text,
@@ -254,14 +277,16 @@ class ScorePlayer:
                     owners=d.owners,
                 )
                 for d in self.dynamics
-                if (float(d.onset * 4) if d.onset is not None else d.onset_beats) <= float(timeline.beat_offset) + float(audio_timeline.duration_seconds / audio_timeline.seconds_per_beat) + 1e-6
+                if (float(d.onset * 4) if d.onset is not None else d.onset_beats) <= float(timeline.beat_offset) + max_rel_beat + 1e-6
             )
         return synthesize_scheduled_notes(
             target,
             audio_timeline.schedule,
+            sample_rate=eff_sr,
             include_low_c_intro=False,
             dynamics=shifted_dyns,
             gain_scale=gain_scale,
+            timbre=eff_timbre,
         )
 
     def play(
@@ -270,9 +295,14 @@ class ScorePlayer:
         start_measure: int | None = None,
         end_measure: int | None = None,
         bpm: float | None = None,
+        tempo_map: TempoMap | None = None,
+        timbre: str | None = None,
+        sample_rate: int | None = None,
         show_playhead: bool = True,
         play_audio: bool = True,
         audio_path: str | Path | None = None,
+        external_audio_path: str | Path | None = None,
+        external_audio_offset: float = 0.0,
         draw_progressively: bool = False,
         mode: str = "highlight",
         draw_stroke_width: float = 1.55,
@@ -282,6 +312,13 @@ class ScorePlayer:
         on_step: Callable[[TimelineStep, list], None] | None = None,
         views: Iterable[object] | None = None,
         clear_views_on_end: bool = True,
+        camera: object | None = None,
+        follow_systems: bool = False,
+        camera_padding: float | None = None,
+        camera_extra_top: float = 0.0,
+        camera_extra_bottom: float = 0.0,
+        camera_extra_by_system: Mapping[int, Iterable[object]] | None = None,
+        camera_transition_seconds: float = 0.65,
     ) -> ScoreTimeline:
         """Play the score (or a measure slice) with frame-locked sync, highlights, and cursor.
 
@@ -291,6 +328,16 @@ class ScorePlayer:
             ``'highlight'`` (default, full backward compatibility) highlights an already-visible
             score; ``'draw'`` performs live calligraphic Manim drawing (outline -> fill and
             directional strokes) synchronized frame-locked with audio and parallel views.
+        tempo_map:
+            Optional ``TempoMap`` (ritardando, accelerando, fermata, caesura, or external anchors).
+        timbre:
+            Optional synthesis timbre profile (``'pure'``, ``'piano_warm'``, ``'harpsichord'``).
+        external_audio_path:
+            Optional path to an external audio file synchronized via ``external_audio_offset``
+            instead of synthesizing audio.
+        follow_systems:
+            When ``True`` (with ``camera`` supplied here or on ``ScorePlayer``), smoothly pans
+            ``ScoreCamera`` whenever playback crosses to a new engraved system.
         """
         mode_norm = mode.lower().strip()
         if mode_norm not in {"highlight", "draw"}:
@@ -302,6 +349,7 @@ class ScorePlayer:
         fps = float(self.scene.camera.frame_rate)
         start_clock = float(self.scene.renderer.time)
         bound_views = tuple(self.views if views is None else views)
+        eff_camera = self.camera if camera is None else camera
         measure_range = (
             (start_measure, end_measure if end_measure is not None else start_measure)
             if start_measure is not None
@@ -311,6 +359,7 @@ class ScorePlayer:
             start_measure=start_measure,
             end_measure=end_measure,
             bpm=bpm,
+            tempo_map=tempo_map,
             lead_in_seconds=start_clock,
         )
 
@@ -344,13 +393,21 @@ class ScorePlayer:
                 if wstep.beat is not None
             }
 
-        if play_audio:
+        if external_audio_path is not None:
+            ext_path = Path(external_audio_path)
+            if not ext_path.is_file():
+                raise LilyPondError(f"Audio externo no encontrado: {ext_path}")
+            self.scene.add_sound(str(ext_path), time_offset=float(external_audio_offset))
+        elif play_audio:
             wav = self._prepare_audio(
                 timeline,
                 start_measure=start_measure,
                 end_measure=end_measure,
                 audio_path=audio_path,
                 include_dynamics=include_dynamics,
+                tempo_map=tempo_map,
+                timbre=timbre,
+                sample_rate=sample_rate,
             )
             self.scene.add_sound(str(wav))
 
@@ -397,23 +454,64 @@ class ScorePlayer:
                 root_by_id[nid] = nid
                 tied_members_by_root.setdefault(nid, [nid])
 
+        camera_active_sys: int | None = active_sys if follow_systems else None
         for idx, step in enumerate(timeline.steps):
             next_time = (
                 timeline.steps[idx + 1].time_seconds
                 if idx + 1 < len(timeline.steps)
                 else timeline.end_seconds
             )
+            step_sys: int | None = None
+            if step.attacks:
+                step_sys = next(
+                    (
+                        sys_by_id.get(n.event.id)
+                        for n in step.attacks
+                        if sys_by_id.get(n.event.id) is not None
+                    ),
+                    None,
+                )
+            camera_switches = (
+                follow_systems
+                and eff_camera is not None
+                and step_sys is not None
+                and step_sys != camera_active_sys
+            )
+            step_max_anim = (
+                max(max_anim_seconds, float(camera_transition_seconds))
+                if camera_switches
+                else max_anim_seconds
+            )
             wait_before, anim_dur = frame_locked_step_budget(
                 step.time_seconds,
                 next_time,
                 float(self.scene.renderer.time),
                 fps,
-                max_anim_seconds=max_anim_seconds,
+                max_anim_seconds=step_max_anim,
             )
             if wait_before > 0.0:
                 self.scene.wait(wait_before)
 
             anims: list = []
+
+            if camera_switches and step_sys is not None:
+                camera_active_sys = step_sys
+                extras = (
+                    tuple(camera_extra_by_system.get(step_sys, ()))
+                    if camera_extra_by_system
+                    else ()
+                )
+                anims.append(
+                    eff_camera.focus_system_animation(
+                        self.score,
+                        step_sys,
+                        include_mobjects=extras,
+                        padding=camera_padding,
+                        extra_top=camera_extra_top,
+                        extra_bottom=camera_extra_bottom,
+                        run_time=anim_dur,
+                    )
+                )
 
             for rel in step.releases:
                 if rel.event.id in active_ties_out:

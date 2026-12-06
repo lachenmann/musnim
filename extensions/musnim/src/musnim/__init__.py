@@ -8,6 +8,7 @@ from .engraving import (
     EngravingArtifacts, LilyPondError, LilyPondRenderer,
     semantic_note_ids, validate_note_coverage,
 )
+from .note_event_audio import AVAILABLE_TIMBRES
 from .pitch_space import (
     ActiveNoteSnapshot,
     ActivePitchState,
@@ -34,6 +35,7 @@ from .pitch_space import (
 )
 from .selection import ScoreLayerIndex, ScoreSelection
 from .svg_text import count_svg_text_nodes, outline_svg_text
+from .tempo_map import TempoChange, TempoMap, TempoPause, TempoRamp
 from .timeline import (
     CursorKeyframe, CursorTrack, ScoreTimeline, TimelineStep,
     frame_locked_step_budget, simulate_frame_locked_clock,
@@ -52,6 +54,7 @@ _LAZY_MANIM_EXPORTS: dict[str, tuple[str, str]] = {
     "PianoKeyboardView": (".views", "PianoKeyboardView"),
     "PitchClassCircleView": (".views", "PitchClassCircleView"),
     "TonnetzView": (".views", "TonnetzView"),
+    "ScoreCamera": (".camera", "ScoreCamera"),
     "ScorePlayer": (".playback", "ScorePlayer"),
     "bind_views": (".playback", "bind_views"),
     "CalligraphicDraw": (".writing", "CalligraphicDraw"),
@@ -75,12 +78,14 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "AVAILABLE_TIMBRES",
     "JUST", "PYTHAGOREAN", "cents", "fifth_chain",
     "monochord_frequency_ratios", "pitch_to_ratio", "reduce_octave",
     "syntonic_comma", "EngravingArtifacts", "LilyPondError",
     "LilyPondRenderer", "semantic_note_ids", "validate_note_coverage",
     "count_svg_text_nodes", "outline_svg_text",
     "ScoreLayerIndex", "ScoreSelection",
+    "TempoChange", "TempoMap", "TempoPause", "TempoRamp",
     "CursorKeyframe", "CursorTrack", "ScoreTimeline", "TimelineStep",
     "frame_locked_step_budget", "simulate_frame_locked_clock",
     "ActiveNoteSnapshot", "ActivePitchState", "CircleNodeSpec",
@@ -94,7 +99,7 @@ __all__ = [
     "PlannedLayer", "ScoreWritingPlan", "WritingStep",
     "build_score_writing_plan", "draw_style_for_role",
     "PianoKeyboardView", "PitchClassCircleView", "TonnetzView",
-    "ScorePlayer", "bind_views",
+    "ScoreCamera", "ScorePlayer", "bind_views",
     "CalligraphicDraw", "DirectionalStrokeDraw", "WriteScoreFrame",
     "build_plan_for_score", "calligraphic_draw", "write_score",
     "write_score_frame",
