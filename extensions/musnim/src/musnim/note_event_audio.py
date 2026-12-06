@@ -17,7 +17,21 @@ import numpy as np
 from .audio import BASE_C4_HZ
 from .engraving import LilyPondError
 from .ratios import pitch_to_ratio
-from .semantic_notes import NoteEvent
+from .semantic_notes import DynamicEvent, NoteEvent
+
+# Opt-in dynamic gain multipliers for expressive playback when dynamics are supplied.
+DYNAMIC_GAIN_MULTIPLIERS: dict[str, float] = {
+    "ppp": 0.35,
+    "pp": 0.45,
+    "p": 0.58,
+    "mp": 0.78,
+    "mf": 1.00,
+    "f": 1.25,
+    "ff": 1.50,
+    "fff": 1.70,
+    "sfz": 1.60,
+    "fp": 1.20,
+}
 
 # The first scene only covers the three pitches in the Naturmotiv.
 _PITCH_RATIOS = {
@@ -154,14 +168,37 @@ def make_note_schedule(
     return tuple(result)
 
 
+def _gain_multiplier_for_span(
+    origin: NoteEvent,
+    dynamics: tuple[DynamicEvent, ...] | None,
+) -> float:
+    if not dynamics:
+        return 1.0
+    origin_onset = float(origin.onset * 4) if origin.onset is not None else origin.onset_beats
+    active: DynamicEvent | None = None
+    for dyn in dynamics:
+        dyn_onset = float(dyn.onset * 4) if dyn.onset is not None else dyn.onset_beats
+        if dyn_onset <= origin_onset + 1e-6:
+            active = dyn
+    if active is None:
+        return 1.0
+    return DYNAMIC_GAIN_MULTIPLIERS.get(active.text.lower(), 1.0)
+
+
 def synthesize_scheduled_notes(
     destination: str | Path,
     schedule: tuple[ScheduledNote, ...],
     *,
     sample_rate: int = 22050,
     include_low_c_intro: bool = True,
+    dynamics: tuple[DynamicEvent, ...] | None = None,
 ) -> Path:
-    """Render a deterministic 16-bit WAV using the exact event schedule."""
+    """Render a deterministic 16-bit WAV using the exact event schedule.
+
+    When ``dynamics`` is provided (opt-in), note gains scale smoothly by the
+    active dynamic marking (e.g. ff vs p) while preserving relative contrast
+    before peak normalization.
+    """
     if sample_rate < 8000:
         raise ValueError("Sample rate must be at least 8000 Hz")
     if not schedule:
@@ -190,9 +227,14 @@ def synthesize_scheduled_notes(
     if include_low_c_intro and duration_seconds >= 8.0:
         add_tone(1.0, 6.0, BASE_C4_HZ / 2.0, 0.22)
 
+    events_by_id = {item.event.id: item.event for item in schedule}
     for span in resolve_tied_audio_spans(schedule):
+        multiplier = _gain_multiplier_for_span(events_by_id[span.origin_id], dynamics)
         add_tone(
-            span.start_seconds, span.duration_seconds, span.frequency_hz, 0.28
+            span.start_seconds,
+            span.duration_seconds,
+            span.frequency_hz,
+            0.28 * multiplier,
         )
 
     peak = max(float(np.max(np.abs(samples))), 1.0)

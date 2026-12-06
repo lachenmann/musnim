@@ -34,12 +34,14 @@ def _parse_optional_label(raw: str | None, attr: str, graphic_id: str) -> str | 
     return value
 
 
-def _parse_optional_system(raw: str | None, graphic_id: str) -> int | None:
+def _parse_optional_positive_int(
+    raw: str | None, label: str, graphic_id: str
+) -> int | None:
     if raw is None:
         return None
     text = raw.strip()
     if not text.isdigit() or int(text) < 1:
-        raise LilyPondError(f"Sistema inválido en {graphic_id}: {raw!r}")
+        raise LilyPondError(f"{label} inválido en {graphic_id}: {raw!r}")
     return int(text)
 
 
@@ -55,6 +57,8 @@ class ScoreGraphic:
     system: int | None = None
     subtype: str | None = None
     rest_id: str | None = None
+    text: str | None = None
+    measure: int | None = None
 
     @property
     def owners(self) -> tuple[str, ...]:
@@ -95,8 +99,8 @@ def read_score_layers(source: str | Path) -> tuple[ScoreGraphic, ...]:
         voice = _parse_optional_label(
             element.attrib.get("data-musnim-voice"), "data-musnim-voice", graphic_id
         )
-        system = _parse_optional_system(
-            element.attrib.get("data-musnim-system"), graphic_id
+        system = _parse_optional_positive_int(
+            element.attrib.get("data-musnim-system"), "Sistema", graphic_id
         )
         subtype = _parse_optional_label(
             element.attrib.get("data-musnim-subtype"), "data-musnim-subtype", graphic_id
@@ -104,8 +108,17 @@ def read_score_layers(source: str | Path) -> tuple[ScoreGraphic, ...]:
         rest_id = _parse_optional_label(
             element.attrib.get("data-musnim-rest-id"), "data-musnim-rest-id", graphic_id
         )
+        text = _parse_optional_label(
+            element.attrib.get("data-musnim-text"), "data-musnim-text", graphic_id
+        )
+        measure = _parse_optional_positive_int(
+            element.attrib.get("data-musnim-measure"), "Compás", graphic_id
+        )
         result.append(
-            ScoreGraphic(role, graphic_id, owner, staff, voice, system, subtype, rest_id)
+            ScoreGraphic(
+                role, graphic_id, owner, staff, voice, system, subtype, rest_id,
+                text, measure,
+            )
         )
         known_ids.add(graphic_id)
     return tuple(result)
@@ -121,6 +134,8 @@ def select_score_layers(
     system: int | None = None,
     subtype: str | None = None,
     rest_id: str | None = None,
+    text: str | None = None,
+    measure: int | None = None,
 ) -> tuple[ScoreGraphic, ...]:
     """Return all layers matching the given semantic metadata filters."""
     return tuple(
@@ -133,6 +148,8 @@ def select_score_layers(
         and (system is None or part.system == system)
         and (subtype is None or part.subtype == subtype)
         and (rest_id is None or part.rest_id == rest_id)
+        and (text is None or part.text == text)
+        and (measure is None or part.measure == measure)
     )
 
 
@@ -146,6 +163,8 @@ def require_score_layer(
     system: int | None = None,
     subtype: str | None = None,
     rest_id: str | None = None,
+    text: str | None = None,
+    measure: int | None = None,
 ) -> ScoreGraphic:
     """Return exactly one layer matching the semantic role and filters."""
     matches = select_score_layers(
@@ -157,12 +176,15 @@ def require_score_layer(
         system=system,
         subtype=subtype,
         rest_id=rest_id,
+        text=text,
+        measure=measure,
     )
     if len(matches) != 1:
         raise LilyPondError(
             f"Se esperaba exactamente un elemento SVG para "
             f"{role} (owner={owner!r}, staff={staff!r}, voice={voice!r}, "
-            f"system={system!r}, subtype={subtype!r}, rest_id={rest_id!r}); "
+            f"system={system!r}, subtype={subtype!r}, rest_id={rest_id!r}, "
+            f"text={text!r}, measure={measure!r}); "
             f"encontrados: {len(matches)}"
         )
     return matches[0]

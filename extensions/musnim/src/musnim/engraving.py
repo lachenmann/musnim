@@ -17,6 +17,9 @@ class LilyPondError(RuntimeError):
     """Failed engraving or SVG validation."""
 
 
+from .svg_text import OUTLINER_VERSION, count_svg_text_nodes, outline_svg_text
+
+
 def _locate_lilypond(explicit: str | None) -> str:
     executable = explicit or os.environ.get("MUSNIM_LILYPOND") or shutil.which("lilypond")
     if not executable:
@@ -43,6 +46,7 @@ class EngravingArtifacts:
 class LilyPondRenderer:
     executable: str | None = None
     timeout_seconds: int = 120
+    outline_text: bool = True
 
     def render_score(
         self, source: str | Path, destination: str | Path
@@ -60,17 +64,32 @@ class LilyPondRenderer:
         uses_musnim_ily = musnim_ily.is_file() and b"musnim.ily" in score_bytes
         if uses_musnim_ily:
             hasher.update(musnim_ily.read_bytes())
+        if self.outline_text:
+            hasher.update(OUTLINER_VERSION.encode("ascii"))
         checksum = hasher.hexdigest()[:12]
         base = output_dir / f"{score.stem}-{checksum}"
         cropped = base.with_suffix(".cropped.svg")
         expected = base.with_suffix(".svg")
+        outlined = base.with_suffix(".outlined.svg")
         events_path = base.with_suffix(".events.json")
 
+        def _finalize_svg(raw_svg: Path) -> Path:
+            if not self.outline_text:
+                return raw_svg
+            if outlined.is_file() and outlined.stat().st_size:
+                return outlined
+            if count_svg_text_nodes(raw_svg) == 0:
+                return raw_svg
+            final_svg, _ = outline_svg_text(raw_svg, outlined)
+            return final_svg
+
         def _cached_svg() -> Path | None:
+            if self.outline_text and outlined.is_file() and outlined.stat().st_size:
+                return outlined
             if cropped.is_file() and cropped.stat().st_size:
-                return cropped
+                return _finalize_svg(cropped)
             if expected.is_file() and expected.stat().st_size:
-                return expected
+                return _finalize_svg(expected)
             return None
 
         cached = _cached_svg()
@@ -104,7 +123,7 @@ class LilyPondRenderer:
         found_svg: Path | None = None
         for candidate in candidates:
             if candidate.is_file() and candidate.stat().st_size:
-                found_svg = candidate
+                found_svg = _finalize_svg(candidate)
                 break
         if found_svg is None:
             raise LilyPondError("LilyPond terminó sin generar SVG")
