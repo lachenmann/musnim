@@ -51,7 +51,7 @@ def syntonic_comma() -> Fraction:
     return PYTHAGOREAN["major_third"] / JUST["major_third"]
 
 
-_PITCH_PATTERN = re.compile(r"^([A-G])([#b]?)(-?\d+)$")
+_PITCH_PATTERN = re.compile(r"^([A-G])(##|bb|[#b]?)(-?\d+)$")
 
 _JUST_PITCH_CLASSES = MappingProxyType({
     "C": Fraction(1, 1),
@@ -73,6 +73,8 @@ _JUST_PITCH_CLASSES = MappingProxyType({
     "B": Fraction(15, 8),
 })
 
+_JUST_CHROMATIC_SEMITONE = Fraction(25, 24)
+
 _PYTHAGOREAN_FIFTH_STEPS = MappingProxyType({
     "F": -1, "C": 0, "G": 1, "D": 2, "A": 3, "E": 4, "B": 5,
 })
@@ -92,13 +94,27 @@ def pitch_to_ratio(pitch: str, *, tuning: str = "just") -> Fraction:
     if tuning == "just":
         base = _JUST_PITCH_CLASSES.get(key)
         if base is None:
-            raise ValueError(f"Altura no soportada en afinación justa: {pitch!r}")
+            natural = _JUST_PITCH_CLASSES[letter]
+            if accidental == "#":
+                base = natural * _JUST_CHROMATIC_SEMITONE
+            elif accidental == "##":
+                base = natural * (_JUST_CHROMATIC_SEMITONE ** 2)
+            elif accidental == "b":
+                base = natural / _JUST_CHROMATIC_SEMITONE
+            elif accidental == "bb":
+                base = natural / (_JUST_CHROMATIC_SEMITONE ** 2)
+            else:
+                raise ValueError(f"Altura no soportada en afinación justa: {pitch!r}")
     elif tuning == "pythagorean":
         steps = _PYTHAGOREAN_FIFTH_STEPS[letter]
         if accidental == "#":
             steps += 7
+        elif accidental == "##":
+            steps += 14
         elif accidental == "b":
             steps -= 7
+        elif accidental == "bb":
+            steps -= 14
         base = fifth_chain(steps)
     else:
         raise ValueError(f"Sistema de afinación desconocido: {tuning!r}")

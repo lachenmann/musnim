@@ -6,6 +6,7 @@ of the element order chosen by LilyPond in the SVG file.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 import json
 from math import isfinite
 from pathlib import Path
@@ -33,6 +34,38 @@ class NoteEvent:
     staff: str | None = None
     voice: str | None = None
     chord_id: str | None = None
+    measure: int | None = None
+    onset: Fraction | None = None
+    duration: Fraction | None = None
+    tie_from: str | None = None
+    is_tied_continuation: bool = False
+
+    @property
+    def onset_exact_beats(self) -> Fraction:
+        """Exact quarter-note beat onset as a Fraction."""
+        if self.onset is not None:
+            return self.onset * 4
+        return Fraction(self.onset_beats).limit_denominator(1024)
+
+    @property
+    def duration_exact_beats(self) -> Fraction:
+        """Exact quarter-note beat duration as a Fraction."""
+        if self.duration is not None:
+            return self.duration * 4
+        return Fraction(self.duration_beats).limit_denominator(1024)
+
+
+@dataclass(frozen=True)
+class RestEvent:
+    id: str
+    kind: str
+    onset_beats: float
+    duration_beats: float
+    onset: Fraction | None = None
+    duration: Fraction | None = None
+    measure: int | None = None
+    staff: str | None = None
+    voice: str | None = None
 
 
 def _optional_str(value: object, field: str, identifier: str) -> str | None:
@@ -50,6 +83,30 @@ def _optional_system(raw: str | None, identifier: str) -> int | None:
     if not text.isdigit() or int(text) < 1:
         raise LilyPondError(f"Sistema inválido en nota {identifier}: {raw!r}")
     return int(text)
+
+
+def _optional_measure(value: object, identifier: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise LilyPondError(f"Compás inválido en evento: {identifier}")
+    return value
+
+
+def _optional_fraction(
+    value: object, field: str, identifier: str, *, allow_zero: bool
+) -> Fraction | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise LilyPondError(f"Fracción {field} inválida en evento: {identifier}")
+    try:
+        parsed = Fraction(value)
+    except (ValueError, ZeroDivisionError) as error:
+        raise LilyPondError(f"Fracción {field} inválida en evento: {identifier}") from error
+    if (allow_zero and parsed < 0) or (not allow_zero and parsed <= 0):
+        raise LilyPondError(f"Fracción {field} fuera de rango en evento: {identifier}")
+    return parsed
 
 
 def read_svg_note_refs(source: str | Path) -> dict[str, SVGNoteRef]:
@@ -112,8 +169,6 @@ def read_note_events(source: str | Path) -> tuple[NoteEvent, ...]:
         try:
             identifier = raw["id"]
             pitch = raw["pitch"]
-            onset = raw["onset_beats"]
-            duration = raw["duration_beats"]
         except (TypeError, KeyError) as error:
             raise LilyPondError("Un evento musical está incompleto") from error
         if (
@@ -122,6 +177,22 @@ def read_note_events(source: str | Path) -> tuple[NoteEvent, ...]:
             or identifier in seen
         ):
             raise LilyPondError(f"IDs o alturas inválidos: {identifier}")
+
+        onset_frac = _optional_fraction(
+            raw.get("onset"), "onset", identifier, allow_zero=True
+        )
+        duration_frac = _optional_fraction(
+            raw.get("duration"), "duration", identifier, allow_zero=False
+        )
+        if "onset_beats" in raw and "duration_beats" in raw:
+            onset = raw["onset_beats"]
+            duration = raw["duration_beats"]
+        elif onset_frac is not None and duration_frac is not None:
+            onset = float(onset_frac * 4)
+            duration = float(duration_frac * 4)
+        else:
+            raise LilyPondError("Un evento musical está incompleto")
+
         if (
             isinstance(onset, bool) or isinstance(duration, bool)
             or not isinstance(onset, (int, float))
@@ -130,17 +201,93 @@ def read_note_events(source: str | Path) -> tuple[NoteEvent, ...]:
             or onset < 0 or duration <= 0
         ):
             raise LilyPondError(f"Tiempo inválido en nota: {identifier}")
-        if events and onset < events[-1].onset_beats:
+        if events and onset < events[-1].onset_beats - 1e-9:
             raise LilyPondError("Los eventos deben ordenarse por inicio")
+
+        tie_from = _optional_str(raw.get("tie_from"), "tie_from", identifier)
+        raw_tied = raw.get("is_tied_continuation", tie_from is not None)
+        if not isinstance(raw_tied, bool):
+            raise LilyPondError(f"Estado de ligadura inválido en nota: {identifier}")
+        if tie_from is not None and tie_from not in seen:
+            raise LilyPondError(
+                f"Ligadura apunta a nota origen inexistente o posterior: "
+                f"{identifier} <- {tie_from}"
+            )
+        if tie_from is not None and not raw_tied:
+            raise LilyPondError(
+                f"Ligadura incoherente en {identifier}: tie_from definido sin is_tied_continuation"
+            )
+
         events.append(NoteEvent(
             id=identifier, pitch=pitch,
             onset_beats=float(onset), duration_beats=float(duration),
             staff=_optional_str(raw.get("staff"), "staff", identifier),
             voice=_optional_str(raw.get("voice"), "voice", identifier),
             chord_id=_optional_str(raw.get("chord_id"), "chord_id", identifier),
+            measure=_optional_measure(raw.get("measure"), identifier),
+            onset=onset_frac,
+            duration=duration_frac,
+            tie_from=tie_from,
+            is_tied_continuation=raw_tied,
         ))
         seen.add(identifier)
     return tuple(events)
+
+
+def read_rest_events(source: str | Path) -> tuple[RestEvent, ...]:
+    """Parse optional rest / multi-measure-rest events from a manifest."""
+    try:
+        payload = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError) as error:
+        raise LilyPondError(f"Manifiesto musical ilegible: {source}") from error
+    raw_rests = payload.get("rests")
+    if raw_rests is None:
+        return ()
+    if not isinstance(raw_rests, list):
+        raise LilyPondError("El campo rests del manifiesto debe ser una lista")
+    rests: list[RestEvent] = []
+    seen: set[str] = set()
+    for raw in raw_rests:
+        try:
+            identifier = raw["id"]
+            kind = raw.get("kind", "rest")
+        except (TypeError, KeyError) as error:
+            raise LilyPondError("Un silencio en el manifiesto está incompleto") from error
+        if (
+            not isinstance(identifier, str) or not identifier
+            or identifier in seen
+            or kind not in ("rest", "multi-measure-rest")
+        ):
+            raise LilyPondError(f"Silencio inválido en manifiesto: {identifier!r}")
+        onset_frac = _optional_fraction(
+            raw.get("onset"), "onset", identifier, allow_zero=True
+        )
+        duration_frac = _optional_fraction(
+            raw.get("duration"), "duration", identifier, allow_zero=False
+        )
+        onset = raw.get("onset_beats", float(onset_frac * 4) if onset_frac is not None else None)
+        duration = raw.get("duration_beats", float(duration_frac * 4) if duration_frac is not None else None)
+        if (
+            isinstance(onset, bool) or isinstance(duration, bool)
+            or not isinstance(onset, (int, float))
+            or not isinstance(duration, (int, float))
+            or not isfinite(onset) or not isfinite(duration)
+            or onset < 0 or duration <= 0
+        ):
+            raise LilyPondError(f"Tiempo inválido en silencio: {identifier}")
+        rests.append(RestEvent(
+            id=identifier,
+            kind=kind,
+            onset_beats=float(onset),
+            duration_beats=float(duration),
+            onset=onset_frac,
+            duration=duration_frac,
+            measure=_optional_measure(raw.get("measure"), identifier),
+            staff=_optional_str(raw.get("staff"), "staff", identifier),
+            voice=_optional_str(raw.get("voice"), "voice", identifier),
+        ))
+        seen.add(identifier)
+    return tuple(rests)
 
 
 def matched_svg_notes(

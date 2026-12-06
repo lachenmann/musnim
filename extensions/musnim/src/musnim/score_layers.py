@@ -53,6 +53,8 @@ class ScoreGraphic:
     staff: str | None = None
     voice: str | None = None
     system: int | None = None
+    subtype: str | None = None
+    rest_id: str | None = None
 
     @property
     def owners(self) -> tuple[str, ...]:
@@ -96,7 +98,15 @@ def read_score_layers(source: str | Path) -> tuple[ScoreGraphic, ...]:
         system = _parse_optional_system(
             element.attrib.get("data-musnim-system"), graphic_id
         )
-        result.append(ScoreGraphic(role, graphic_id, owner, staff, voice, system))
+        subtype = _parse_optional_label(
+            element.attrib.get("data-musnim-subtype"), "data-musnim-subtype", graphic_id
+        )
+        rest_id = _parse_optional_label(
+            element.attrib.get("data-musnim-rest-id"), "data-musnim-rest-id", graphic_id
+        )
+        result.append(
+            ScoreGraphic(role, graphic_id, owner, staff, voice, system, subtype, rest_id)
+        )
         known_ids.add(graphic_id)
     return tuple(result)
 
@@ -109,6 +119,8 @@ def select_score_layers(
     staff: str | None = None,
     voice: str | None = None,
     system: int | None = None,
+    subtype: str | None = None,
+    rest_id: str | None = None,
 ) -> tuple[ScoreGraphic, ...]:
     """Return all layers matching the given semantic metadata filters."""
     return tuple(
@@ -119,6 +131,8 @@ def select_score_layers(
         and (staff is None or part.staff == staff)
         and (voice is None or part.voice == voice)
         and (system is None or part.system == system)
+        and (subtype is None or part.subtype == subtype)
+        and (rest_id is None or part.rest_id == rest_id)
     )
 
 
@@ -130,15 +144,25 @@ def require_score_layer(
     staff: str | None = None,
     voice: str | None = None,
     system: int | None = None,
+    subtype: str | None = None,
+    rest_id: str | None = None,
 ) -> ScoreGraphic:
     """Return exactly one layer matching the semantic role and filters."""
     matches = select_score_layers(
-        layers, role, owner=owner, staff=staff, voice=voice, system=system
+        layers,
+        role,
+        owner=owner,
+        staff=staff,
+        voice=voice,
+        system=system,
+        subtype=subtype,
+        rest_id=rest_id,
     )
     if len(matches) != 1:
         raise LilyPondError(
             f"Se esperaba exactamente un elemento SVG para "
             f"{role} (owner={owner!r}, staff={staff!r}, voice={voice!r}, "
-            f"system={system!r}); encontrados: {len(matches)}"
+            f"system={system!r}, subtype={subtype!r}, rest_id={rest_id!r}); "
+            f"encontrados: {len(matches)}"
         )
     return matches[0]

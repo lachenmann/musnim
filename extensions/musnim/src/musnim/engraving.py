@@ -32,30 +32,56 @@ def _lilypond_include_dir() -> Path:
 
 
 @dataclass(frozen=True)
+class EngravingArtifacts:
+    """Outputs produced by compiling one LilyPond score."""
+
+    svg: Path
+    events_json: Path | None = None
+
+
+@dataclass(frozen=True)
 class LilyPondRenderer:
     executable: str | None = None
     timeout_seconds: int = 120
 
-    def render_svg(self, source: str | Path, destination: str | Path) -> Path:
+    def render_score(
+        self, source: str | Path, destination: str | Path
+    ) -> EngravingArtifacts:
         score = Path(source).resolve()
         if not score.is_file() or score.suffix != ".ly":
             raise LilyPondError(f"Fuente LilyPond inválida: {score}")
         output_dir = Path(destination).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
         executable = _locate_lilypond(self.executable)
-        hasher = hashlib.sha256(score.read_bytes())
+        score_bytes = score.read_bytes()
+        hasher = hashlib.sha256(score_bytes)
         include_dir = _lilypond_include_dir()
         musnim_ily = include_dir / "musnim.ily"
-        if musnim_ily.is_file() and b"musnim.ily" in score.read_bytes():
+        uses_musnim_ily = musnim_ily.is_file() and b"musnim.ily" in score_bytes
+        if uses_musnim_ily:
             hasher.update(musnim_ily.read_bytes())
         checksum = hasher.hexdigest()[:12]
         base = output_dir / f"{score.stem}-{checksum}"
         cropped = base.with_suffix(".cropped.svg")
         expected = base.with_suffix(".svg")
-        if cropped.is_file() and cropped.stat().st_size:
-            return cropped
-        if expected.is_file() and expected.stat().st_size:
-            return expected
+        events_path = base.with_suffix(".events.json")
+
+        def _cached_svg() -> Path | None:
+            if cropped.is_file() and cropped.stat().st_size:
+                return cropped
+            if expected.is_file() and expected.stat().st_size:
+                return expected
+            return None
+
+        cached = _cached_svg()
+        if cached is not None:
+            has_events = events_path.is_file() and events_path.stat().st_size > 0
+            if not uses_musnim_ily or has_events:
+                return EngravingArtifacts(
+                    svg=cached,
+                    events_json=events_path if has_events else None,
+                )
+
         command = [executable, "-fsvg", "-dcrop", "-dno-point-and-click"]
         if include_dir.is_dir():
             command.extend(["-I", str(include_dir)])
@@ -72,13 +98,25 @@ class LilyPondRenderer:
                 f"LilyPond devolvió {result.returncode}:\n{result.stderr[-4000:]}"
             )
         candidates = [
-            base.with_suffix(".cropped.svg"), expected,
+            cropped, expected,
             *sorted(output_dir.glob(base.name + "-*.svg")),
         ]
+        found_svg: Path | None = None
         for candidate in candidates:
             if candidate.is_file() and candidate.stat().st_size:
-                return candidate
-        raise LilyPondError("LilyPond terminó sin generar SVG")
+                found_svg = candidate
+                break
+        if found_svg is None:
+            raise LilyPondError("LilyPond terminó sin generar SVG")
+        found_events = (
+            events_path
+            if events_path.is_file() and events_path.stat().st_size > 0
+            else None
+        )
+        return EngravingArtifacts(svg=found_svg, events_json=found_events)
+
+    def render_svg(self, source: str | Path, destination: str | Path) -> Path:
+        return self.render_score(source, destination).svg
 
 
 def semantic_note_ids(svg_path: str | Path) -> tuple[str, ...]:
