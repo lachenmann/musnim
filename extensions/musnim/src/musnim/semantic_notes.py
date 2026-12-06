@@ -68,6 +68,28 @@ class RestEvent:
     voice: str | None = None
 
 
+@dataclass(frozen=True)
+class DynamicEvent:
+    text: str
+    onset_beats: float
+    onset: Fraction | None = None
+    measure: int | None = None
+    staff: str | None = None
+    voice: str | None = None
+    owners: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MarkEvent:
+    kind: str
+    text: str | None
+    onset_beats: float
+    onset: Fraction | None = None
+    measure: int | None = None
+    staff: str | None = None
+    voice: str | None = None
+
+
 def _optional_str(value: object, field: str, identifier: str) -> str | None:
     if value is None:
         return None
@@ -288,6 +310,103 @@ def read_rest_events(source: str | Path) -> tuple[RestEvent, ...]:
         ))
         seen.add(identifier)
     return tuple(rests)
+
+
+def read_dynamic_events(source: str | Path) -> tuple[DynamicEvent, ...]:
+    """Parse optional Layer B dynamic markings (pp..ff, sfz) from a manifest."""
+    try:
+        payload = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError) as error:
+        raise LilyPondError(f"Manifiesto musical ilegible: {source}") from error
+    raw_items = payload.get("dynamics")
+    if raw_items is None:
+        return ()
+    if not isinstance(raw_items, list):
+        raise LilyPondError("El campo dynamics del manifiesto debe ser una lista")
+    result: list[DynamicEvent] = []
+    for idx, raw in enumerate(raw_items):
+        if not isinstance(raw, dict):
+            raise LilyPondError(f"Dinámica inválida en posición {idx}")
+        text = _optional_str(raw.get("text"), "text", f"dynamic[{idx}]")
+        if text is None:
+            raise LilyPondError(f"Dinámica sin texto en posición {idx}")
+        onset_frac = _optional_fraction(
+            raw.get("onset"), "onset", f"dynamic[{idx}]", allow_zero=True
+        )
+        onset = raw.get(
+            "onset_beats",
+            float(onset_frac * 4) if onset_frac is not None else None,
+        )
+        if (
+            isinstance(onset, bool)
+            or not isinstance(onset, (int, float))
+            or not isfinite(onset)
+            or onset < 0
+        ):
+            raise LilyPondError(f"Tiempo inválido en dinámica: {text}")
+        raw_owners = raw.get("owners", [])
+        if not isinstance(raw_owners, list) or any(
+            not isinstance(item, str) or not item for item in raw_owners
+        ):
+            raise LilyPondError(f"Propietarios inválidos en dinámica: {text}")
+        result.append(
+            DynamicEvent(
+                text=text,
+                onset_beats=float(onset),
+                onset=onset_frac,
+                measure=_optional_measure(raw.get("measure"), f"dynamic[{idx}]"),
+                staff=_optional_str(raw.get("staff"), "staff", f"dynamic[{idx}]"),
+                voice=_optional_str(raw.get("voice"), "voice", f"dynamic[{idx}]"),
+                owners=tuple(raw_owners),
+            )
+        )
+    return tuple(result)
+
+
+def read_mark_events(source: str | Path) -> tuple[MarkEvent, ...]:
+    """Parse optional Layer B textual/tempo marks from a manifest."""
+    try:
+        payload = json.loads(Path(source).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError) as error:
+        raise LilyPondError(f"Manifiesto musical ilegible: {source}") from error
+    raw_items = payload.get("marks")
+    if raw_items is None:
+        return ()
+    if not isinstance(raw_items, list):
+        raise LilyPondError("El campo marks del manifiesto debe ser una lista")
+    result: list[MarkEvent] = []
+    for idx, raw in enumerate(raw_items):
+        if not isinstance(raw, dict):
+            raise LilyPondError(f"Marca inválida en posición {idx}")
+        kind = _optional_str(raw.get("kind"), "kind", f"mark[{idx}]")
+        if kind is None:
+            raise LilyPondError(f"Marca sin tipo en posición {idx}")
+        onset_frac = _optional_fraction(
+            raw.get("onset"), "onset", f"mark[{idx}]", allow_zero=True
+        )
+        onset = raw.get(
+            "onset_beats",
+            float(onset_frac * 4) if onset_frac is not None else None,
+        )
+        if (
+            isinstance(onset, bool)
+            or not isinstance(onset, (int, float))
+            or not isfinite(onset)
+            or onset < 0
+        ):
+            raise LilyPondError(f"Tiempo inválido en marca: {kind}")
+        result.append(
+            MarkEvent(
+                kind=kind,
+                text=_optional_str(raw.get("text"), "text", f"mark[{idx}]"),
+                onset_beats=float(onset),
+                onset=onset_frac,
+                measure=_optional_measure(raw.get("measure"), f"mark[{idx}]"),
+                staff=_optional_str(raw.get("staff"), "staff", f"mark[{idx}]"),
+                voice=_optional_str(raw.get("voice"), "voice", f"mark[{idx}]"),
+            )
+        )
+    return tuple(result)
 
 
 def matched_svg_notes(

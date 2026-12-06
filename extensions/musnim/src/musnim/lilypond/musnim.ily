@@ -36,6 +36,8 @@
 #(define musnim--rest-meta '())
 #(define musnim--ties '())
 #(define musnim--hairpin-meta '())
+#(define musnim--dynamic-records '())
+#(define musnim--mark-records '())
 
 #(define (musnim--reset-state!)
    (set! musnim--counter 0)
@@ -49,7 +51,9 @@
    (set! musnim--note-meta '())
    (set! musnim--rest-meta '())
    (set! musnim--ties '())
-   (set! musnim--hairpin-meta '()))
+   (set! musnim--hairpin-meta '())
+   (set! musnim--dynamic-records '())
+   (set! musnim--mark-records '()))
 
 #(define (musnim--next-id prefix)
    (set! musnim--counter (+ musnim--counter 1))
@@ -167,7 +171,18 @@
          (musnim--unique-strings (map musnim--head-id head-list)))
        '()))
 
-#(define (musnim--build-attrs role gid staff voice sys-idx owners subtype rest-id)
+#(define (musnim--extract-text val)
+   (cond
+     ((string? val)
+      (let ((trimmed (string-trim-both val)))
+        (if (string-null? trimmed) #f trimmed)))
+     ((markup? val)
+      (let* ((s (markup->string val))
+             (trimmed (if (string? s) (string-trim-both s) "")))
+        (if (string-null? trimmed) #f trimmed)))
+     (else #f)))
+
+#(define (musnim--build-attrs-ext role gid staff voice sys-idx owners subtype rest-id text measure)
    (let ((attrs `((id . ,gid) (data-musnim-role . ,role))))
      (if (and (pair? owners) (not (null? owners)))
          (set! attrs (append attrs `((data-musnim-owner . ,(string-join owners ","))))))
@@ -181,7 +196,14 @@
          (set! attrs (append attrs `((data-musnim-subtype . ,subtype)))))
      (if rest-id
          (set! attrs (append attrs `((data-musnim-rest-id . ,rest-id)))))
+     (if (and (string? text) (not (string-null? text)))
+         (set! attrs (append attrs `((data-musnim-text . ,text)))))
+     (if (and (number? measure) (>= measure 1))
+         (set! attrs (append attrs `((data-musnim-measure . ,(number->string measure))))))
      attrs))
+
+#(define (musnim--build-attrs role gid staff voice sys-idx owners subtype rest-id)
+   (musnim--build-attrs-ext role gid staff voice sys-idx owners subtype rest-id #f #f))
 
 #(define (musnim--role-attrs role staff voice)
    (lambda (grob)
@@ -360,6 +382,105 @@
             (gid (musnim--next-id "hairpin")))
        (musnim--build-attrs "hairpin" gid staff voice sys-idx owners subtype #f))))
 
+#(define (musnim--tuplet-owners bracket)
+   (if (ly:grob? bracket)
+       (let* ((ncs (ly:grob-object bracket 'note-columns))
+              (nc-list (if (ly:grob-array? ncs) (ly:grob-array->list ncs) '())))
+         (musnim--unique-strings
+           (apply append (map musnim--note-column-ids nc-list))))
+       '()))
+
+#(define (musnim--dynamic-attrs staff voice measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (px (ly:grob-parent grob X))
+            (owners (if (and (ly:grob? px) (eq? (grob::name px) 'NoteColumn))
+                        (musnim--note-column-ids px)
+                        '()))
+            (txt (musnim--extract-text (ly:grob-property grob 'text)))
+            (gid (musnim--next-id "dynamic")))
+       (musnim--build-attrs-ext "dynamic" gid staff voice sys-idx owners txt #f txt measure))))
+
+#(define (musnim--tuplet-bracket-attrs staff voice measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (orig (ly:grob-original grob))
+            (ref (if (ly:grob? orig) orig grob))
+            (owners (musnim--tuplet-owners ref))
+            (gid (musnim--next-id "tuplet-bracket")))
+       (musnim--build-attrs-ext "tuplet-bracket" gid staff voice sys-idx owners #f #f #f measure))))
+
+#(define (musnim--tuplet-number-attrs staff voice measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (bracket (ly:grob-object grob 'bracket))
+            (orig-brk (and (ly:grob? bracket) (ly:grob-original bracket)))
+            (ref-brk (if (ly:grob? orig-brk) orig-brk bracket))
+            (owners (musnim--tuplet-owners ref-brk))
+            (txt (musnim--extract-text (ly:grob-property grob 'text)))
+            (gid (musnim--next-id "tuplet-number")))
+       (musnim--build-attrs-ext "tuplet-number" gid staff voice sys-idx owners txt #f txt measure))))
+
+#(define (musnim--bar-number-attrs measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (txt (musnim--extract-text (ly:grob-property grob 'text)))
+            (eff-measure (if (and (string? txt) (string->number txt))
+                             (string->number txt)
+                             measure))
+            (gid (musnim--next-id "bar-number")))
+       (musnim--build-attrs-ext "bar-number" gid #f #f sys-idx '() #f #f txt eff-measure))))
+
+#(define (musnim--tempo-attrs measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (ev (event-cause grob))
+            (ev-txt (and ev (musnim--extract-text (ly:event-property ev 'text))))
+            (grob-txt (musnim--extract-text (ly:grob-property grob 'text)))
+            (txt (or ev-txt grob-txt))
+            (gid (musnim--next-id "tempo")))
+       (musnim--build-attrs-ext "tempo" gid #f #f sys-idx '() #f #f txt measure))))
+
+#(define (musnim--text-script-attrs staff voice measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (px (ly:grob-parent grob X))
+            (owners (if (and (ly:grob? px) (eq? (grob::name px) 'NoteColumn))
+                        (musnim--note-column-ids px)
+                        '()))
+            (txt (musnim--extract-text (ly:grob-property grob 'text)))
+            (gid (musnim--next-id "text-script")))
+       (musnim--build-attrs-ext "text-script" gid staff voice sys-idx owners #f #f txt measure))))
+
+#(define (musnim--lyric-attrs measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (px (ly:grob-parent grob X))
+            (owners (if (and (ly:grob? px) (eq? (grob::name px) 'NoteColumn))
+                        (musnim--note-column-ids px)
+                        '()))
+            (txt (musnim--extract-text (ly:grob-property grob 'text)))
+            (gid (musnim--next-id "lyric")))
+       (musnim--build-attrs-ext "lyric" gid #f #f sys-idx owners #f #f txt measure))))
+
+#(define (musnim--lyric-hyphen-attrs measure)
+   (lambda (grob)
+     (let* ((sys-idx (musnim--system-index grob))
+            (orig (ly:grob-original grob))
+            (ref (if (ly:grob? orig) orig grob))
+            (bl (ly:spanner-bound ref LEFT))
+            (br (ly:spanner-bound ref RIGHT))
+            (owners-of (lambda (syl)
+                         (if (and (ly:grob? syl) (eq? (grob::name syl) 'LyricText))
+                             (let ((nc (ly:grob-parent syl X)))
+                               (if (and (ly:grob? nc) (eq? (grob::name nc) 'NoteColumn))
+                                   (musnim--note-column-ids nc)
+                                   '()))
+                             '())))
+            (owners (musnim--unique-strings (append (owners-of bl) (owners-of br))))
+            (gid (musnim--next-id "lyric-hyphen")))
+       (musnim--build-attrs-ext "lyric-hyphen" gid #f #f sys-idx owners #f #f #f measure))))
+
 % --- JSON serializer (pure Guile, zero external dependencies) ---
 
 #(define (musnim--json-escape str)
@@ -507,6 +628,70 @@
                  (display (string-append ", \"voice\": " (musnim--json-str voice)) port)
                  (display (if (pair? (cdr items)) "},\n" "}\n") port))
                (loop (cdr items))))
+           (display "  ],\n" port)
+           (display "  \"dynamics\": [\n" port)
+           (let ((sorted-dyns
+                   (sort (reverse musnim--dynamic-records)
+                         (lambda (a b)
+                           (let ((oa (assoc-ref a 'onset))
+                                 (ob (assoc-ref b 'onset)))
+                             (if (not (= oa ob))
+                                 (< oa ob)
+                                 (< (assoc-ref a 'seq) (assoc-ref b 'seq))))))))
+             (let loop ((items sorted-dyns))
+               (when (pair? items)
+                 (let* ((rec (car items))
+                        (txt (assoc-ref rec 'text))
+                        (onset (assoc-ref rec 'onset))
+                        (measure (assoc-ref rec 'measure))
+                        (staff (assoc-ref rec 'staff))
+                        (voice (assoc-ref rec 'voice))
+                        (grob (assoc-ref rec 'grob))
+                        (px (and (ly:grob? grob) (ly:grob-parent grob X)))
+                        (owners (if (and (ly:grob? px) (eq? (grob::name px) 'NoteColumn))
+                                    (musnim--note-column-ids px)
+                                    '())))
+                   (display "    {" port)
+                   (display (string-append "\"text\": " (musnim--json-str txt)) port)
+                   (display (string-append ", \"onset\": " (musnim--json-rational onset)) port)
+                   (display (string-append ", \"onset_beats\": " (musnim--json-float (* onset 4))) port)
+                   (display (string-append ", \"measure\": " (number->string measure)) port)
+                   (display (string-append ", \"staff\": " (musnim--json-str staff)) port)
+                   (display (string-append ", \"voice\": " (musnim--json-str voice)) port)
+                   (display ", \"owners\": [" port)
+                   (display (string-join (map musnim--json-str owners) ", ") port)
+                   (display "]" port)
+                   (display (if (pair? (cdr items)) "},\n" "}\n") port))
+                 (loop (cdr items)))))
+           (display "  ],\n" port)
+           (display "  \"marks\": [\n" port)
+           (let ((sorted-marks
+                   (sort (reverse musnim--mark-records)
+                         (lambda (a b)
+                           (let ((oa (assoc-ref a 'onset))
+                                 (ob (assoc-ref b 'onset)))
+                             (if (not (= oa ob))
+                                 (< oa ob)
+                                 (< (assoc-ref a 'seq) (assoc-ref b 'seq))))))))
+             (let loop ((items sorted-marks))
+               (when (pair? items)
+                 (let* ((rec (car items))
+                        (kind (assoc-ref rec 'kind))
+                        (txt (assoc-ref rec 'text))
+                        (onset (assoc-ref rec 'onset))
+                        (measure (assoc-ref rec 'measure))
+                        (staff (assoc-ref rec 'staff))
+                        (voice (assoc-ref rec 'voice)))
+                   (display "    {" port)
+                   (display (string-append "\"kind\": " (musnim--json-str kind)) port)
+                   (display (string-append ", \"text\": " (musnim--json-str txt)) port)
+                   (display (string-append ", \"onset\": " (musnim--json-rational onset)) port)
+                   (display (string-append ", \"onset_beats\": " (musnim--json-float (* onset 4))) port)
+                   (display (string-append ", \"measure\": " (number->string measure)) port)
+                   (display (string-append ", \"staff\": " (musnim--json-str staff)) port)
+                   (display (string-append ", \"voice\": " (musnim--json-str voice)) port)
+                   (display (if (pair? (cdr items)) "},\n" "}\n") port))
+                 (loop (cdr items)))))
            (display "  ]\n" port)
            (display "}\n" port))))))
 
@@ -531,7 +716,30 @@
                  (musnim--role-attrs "system-bar" #f #f))))))
          ((span-bar-interface engraver grob source)
           (ly:grob-set-property! grob 'output-attributes
-            (musnim--role-attrs "span-bar" #f #f))))
+            (musnim--role-attrs "span-bar" #f #f)))
+         ((bar-number-interface engraver grob source)
+          (let ((measure (ly:context-property context 'currentBarNumber)))
+            (ly:grob-set-property! grob 'output-attributes
+              (musnim--bar-number-attrs measure))))
+         ((metronome-mark-interface engraver grob source)
+          (let* ((measure (ly:context-property context 'currentBarNumber))
+                 (mom (ly:context-current-moment context))
+                 (onset (ly:moment-main mom))
+                 (ev (event-cause grob))
+                 (txt (or (and ev (musnim--extract-text (ly:event-property ev 'text)))
+                          (musnim--extract-text (ly:grob-property grob 'text))))
+                 (seq (+ (length musnim--mark-records) 1)))
+            (set! musnim--mark-records
+                  (cons `((seq . ,seq)
+                          (kind . "tempo")
+                          (text . ,txt)
+                          (onset . ,onset)
+                          (measure . ,measure)
+                          (staff . #f)
+                          (voice . #f))
+                        musnim--mark-records))
+            (ly:grob-set-property! grob 'output-attributes
+              (musnim--tempo-attrs measure)))))
        ((finalize translator)
         (if (or (pair? musnim--note-records) (pair? musnim--rest-records))
             (musnim--write-events-json!))))))
@@ -609,7 +817,7 @@
                             (measure . ,measure)
                             (staff . ,eff-staff)
                             (voice . ,eff-voice))
-                          (reverse musnim--note-records)))
+                          musnim--note-records))
               (if (not (procedure? oa))
                   (ly:grob-set-property! grob 'output-attributes
                     (musnim--note-attrs note-id eff-staff eff-voice)))))
@@ -674,7 +882,70 @@
                   (musnim--script-attrs staff voice))))
            ((hairpin-interface engraver grob source)
             (ly:grob-set-property! grob 'output-attributes
-              (musnim--hairpin-attrs staff voice))))))))
+              (musnim--hairpin-attrs staff voice)))
+           ((dynamic-interface engraver grob source)
+            (if (eq? (grob::name grob) 'DynamicText)
+                (let* ((measure (ly:context-property context 'currentBarNumber))
+                       (mom (ly:context-current-moment context))
+                       (onset (ly:moment-main mom))
+                       (ev (event-cause grob))
+                       (txt (or (and ev (musnim--extract-text (ly:event-property ev 'text)))
+                                (musnim--extract-text (ly:grob-property grob 'text))))
+                       (seq (+ (length musnim--dynamic-records) 1)))
+                  (set! musnim--dynamic-records
+                        (cons `((seq . ,seq)
+                                (grob . ,grob)
+                                (text . ,txt)
+                                (onset . ,onset)
+                                (measure . ,measure)
+                                (staff . ,staff)
+                                (voice . ,voice))
+                              musnim--dynamic-records))
+                  (ly:grob-set-property! grob 'output-attributes
+                    (musnim--dynamic-attrs staff voice measure)))))
+           ((tuplet-bracket-interface engraver grob source)
+            (let ((measure (ly:context-property context 'currentBarNumber)))
+              (ly:grob-set-property! grob 'output-attributes
+                (musnim--tuplet-bracket-attrs staff voice measure))))
+           ((tuplet-number-interface engraver grob source)
+            (let ((measure (ly:context-property context 'currentBarNumber)))
+              (ly:grob-set-property! grob 'output-attributes
+                (musnim--tuplet-number-attrs staff voice measure))))
+           ((text-script-interface engraver grob source)
+            (if (eq? (grob::name grob) 'TextScript)
+                (let* ((measure (ly:context-property context 'currentBarNumber))
+                       (mom (ly:context-current-moment context))
+                       (onset (ly:moment-main mom))
+                       (ev (event-cause grob))
+                       (txt (or (and ev (musnim--extract-text (ly:event-property ev 'text)))
+                                (musnim--extract-text (ly:grob-property grob 'text))))
+                       (seq (+ (length musnim--mark-records) 1)))
+                  (set! musnim--mark-records
+                        (cons `((seq . ,seq)
+                                (kind . "text-script")
+                                (text . ,txt)
+                                (onset . ,onset)
+                                (measure . ,measure)
+                                (staff . ,staff)
+                                (voice . ,voice))
+                              musnim--mark-records))
+                  (ly:grob-set-property! grob 'output-attributes
+                    (musnim--text-script-attrs staff voice measure))))))))))
+
+#(define musnim-lyrics-engraver
+   (lambda (context)
+     (make-engraver
+       (acknowledgers
+         ((lyric-syllable-interface engraver grob source)
+          (if (eq? (grob::name grob) 'LyricText)
+              (let ((measure (ly:context-property context 'currentBarNumber)))
+                (ly:grob-set-property! grob 'output-attributes
+                  (musnim--lyric-attrs measure)))))
+         ((lyric-hyphen-interface engraver grob source)
+          (if (eq? (grob::name grob) 'LyricHyphen)
+              (let ((measure (ly:context-property context 'currentBarNumber)))
+                (ly:grob-set-property! grob 'output-attributes
+                  (musnim--lyric-hyphen-attrs measure)))))))))
 
 % --- Public user helpers ---
 
@@ -742,5 +1013,31 @@ musnimLayout =
   \context {
     \Voice
     \consists #musnim-voice-engraver
+  }
+  \context {
+    \Lyrics
+    \consists #musnim-lyrics-engraver
+  }
+}
+
+% Opt-in layout with BarNumber enabled (Layer B).
+musnimBarNumbers =
+\layout {
+  \context {
+    \Score
+    \consists Bar_number_engraver
+    \consists #musnim-score-engraver
+  }
+  \context {
+    \Staff
+    \consists #musnim-staff-engraver
+  }
+  \context {
+    \Voice
+    \consists #musnim-voice-engraver
+  }
+  \context {
+    \Lyrics
+    \consists #musnim-lyrics-engraver
   }
 }

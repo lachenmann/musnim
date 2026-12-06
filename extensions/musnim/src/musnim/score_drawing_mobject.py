@@ -75,6 +75,8 @@ class DrawingScore(SemanticScore):
         system: int | None = None,
         subtype: str | None = None,
         rest_id: str | None = None,
+        text: str | None = None,
+        measure: int | None = None,
     ):
         """Find a single engraved component by its LilyPond metadata."""
         ref = require_score_layer(
@@ -86,6 +88,8 @@ class DrawingScore(SemanticScore):
             system=system,
             subtype=subtype,
             rest_id=rest_id,
+            text=text,
+            measure=measure,
         )
         return self._resolve_graphic(ref)
 
@@ -99,6 +103,8 @@ class DrawingScore(SemanticScore):
         system: int | None = None,
         subtype: str | None = None,
         rest_id: str | None = None,
+        text: str | None = None,
+        measure: int | None = None,
     ) -> tuple:
         """Find all engraved components matching the given semantic filters."""
         refs = select_score_layers(
@@ -110,8 +116,37 @@ class DrawingScore(SemanticScore):
             system=system,
             subtype=subtype,
             rest_id=rest_id,
+            text=text,
+            measure=measure,
         )
         return tuple(self._resolve_graphic(ref) for ref in refs)
+
+    def _visible_layers(
+        self,
+        role: str,
+        *,
+        owner: str | None = None,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+        subtype: str | None = None,
+        text: str | None = None,
+        measure: int | None = None,
+    ) -> tuple:
+        """Like layers(), skipping empty zero-point SVG wrappers gracefully."""
+        refs = select_score_layers(
+            self.score_layers,
+            role,
+            owner=owner,
+            staff=staff,
+            voice=voice,
+            system=system,
+            subtype=subtype,
+            text=text,
+            measure=measure,
+        )
+        mobs = (self._try_resolve_graphic(ref) for ref in refs)
+        return tuple(mob for mob in mobs if mob is not None)
 
     def systems(self) -> tuple[int, ...]:
         """Return sorted distinct system numbers declared in the SVG."""
@@ -206,6 +241,7 @@ class DrawingScore(SemanticScore):
         musical_ids: Iterable[str],
         *,
         subtype: str | None = None,
+        skip_empty: bool = False,
     ) -> tuple:
         seen_ids: set[str] = set()
         result = []
@@ -215,8 +251,128 @@ class DrawingScore(SemanticScore):
             ):
                 if ref.svg_id not in seen_ids:
                     seen_ids.add(ref.svg_id)
-                    result.append(self._resolve_graphic(ref))
+                    mob = (
+                        self._try_resolve_graphic(ref)
+                        if skip_empty
+                        else self._resolve_graphic(ref)
+                    )
+                    if mob is not None:
+                        result.append(mob)
         return tuple(result)
+
+    # --- Layer B (typography & dynamics) public API ---
+
+    def dynamics(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+        subtype: str | None = None,
+        measure: int | None = None,
+    ) -> tuple:
+        """Return engraved DynamicText graphics (pp, p, mp, mf, f, ff, sfz, ...)."""
+        return self.layers(
+            "dynamic",
+            staff=staff,
+            voice=voice,
+            system=system,
+            subtype=subtype,
+            measure=measure,
+        )
+
+    def dynamics_for_notes(
+        self, musical_ids: Iterable[str], *, subtype: str | None = None
+    ) -> tuple:
+        """Return deduplicated DynamicText graphics attached to any of the given notes."""
+        return self._dedup_owned_layers("dynamic", musical_ids, subtype=subtype)
+
+    def tuplet_numbers(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+    ) -> tuple:
+        """Return engraved TupletNumber graphics (3, 5, ...)."""
+        return self._visible_layers(
+            "tuplet-number", staff=staff, voice=voice, system=system
+        )
+
+    def tuplet_brackets(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+    ) -> tuple:
+        """Return visible engraved TupletBracket graphics."""
+        return self._visible_layers(
+            "tuplet-bracket", staff=staff, voice=voice, system=system
+        )
+
+    def tuplets_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated TupletNumber and visible TupletBracket graphics for notes."""
+        ids = tuple(musical_ids)
+        return (
+            self._dedup_owned_layers("tuplet-number", ids, skip_empty=True)
+            + self._dedup_owned_layers("tuplet-bracket", ids, skip_empty=True)
+        )
+
+    def bar_numbers(
+        self, *, system: int | None = None, measure: int | None = None
+    ) -> tuple:
+        """Return engraved BarNumber graphics (when enabled via \\musnimBarNumbers)."""
+        return self._visible_layers(
+            "bar-number", system=system, measure=measure
+        )
+
+    def tempo_marks(
+        self, *, system: int | None = None, measure: int | None = None
+    ) -> tuple:
+        """Return engraved MetronomeMark graphics (e.g. Largo, quarter = 60)."""
+        return self._visible_layers("tempo", system=system, measure=measure)
+
+    def text_scripts(
+        self,
+        *,
+        staff: str | None = None,
+        voice: str | None = None,
+        system: int | None = None,
+        text: str | None = None,
+    ) -> tuple:
+        """Return engraved TextScript markings (e.g. rit., dolce)."""
+        return self._visible_layers(
+            "text-script", staff=staff, voice=voice, system=system, text=text
+        )
+
+    def text_scripts_for_notes(self, musical_ids: Iterable[str]) -> tuple:
+        """Return deduplicated TextScript markings attached to any of the given notes."""
+        return self._dedup_owned_layers("text-script", musical_ids, skip_empty=True)
+
+    def lyrics(
+        self,
+        *,
+        system: int | None = None,
+        include_hyphens: bool = False,
+    ) -> tuple:
+        """Return engraved LyricText (and optionally LyricHyphen) graphics."""
+        syllables = self._visible_layers("lyric", system=system)
+        if not include_hyphens:
+            return syllables
+        return syllables + self._visible_layers("lyric-hyphen", system=system)
+
+    def lyrics_for_notes(
+        self, musical_ids: Iterable[str], *, include_hyphens: bool = False
+    ) -> tuple:
+        """Return deduplicated LyricText (and optionally LyricHyphen) graphics for notes."""
+        ids = tuple(musical_ids)
+        syllables = self._dedup_owned_layers("lyric", ids, skip_empty=True)
+        if not include_hyphens:
+            return syllables
+        return syllables + self._dedup_owned_layers(
+            "lyric-hyphen", ids, skip_empty=True
+        )
 
     def stems_for_notes(self, musical_ids: Iterable[str]) -> tuple:
         """Return deduplicated stems for a chord or simultaneous group of notes."""
