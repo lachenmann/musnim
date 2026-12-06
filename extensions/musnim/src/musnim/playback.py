@@ -30,10 +30,42 @@ from .note_event_audio import (
     _gain_multiplier_for_span,
     synthesize_scheduled_notes,
 )
+from .pitch_space import ActivePitchState, active_pitch_state_from_step
 from .score_drawing_mobject import DrawingScore
 from .selection import ScoreSelection
 from .semantic_notes import DynamicEvent, NoteEvent, RestEvent
 from .timeline import ScoreTimeline, TimelineStep, frame_locked_step_budget
+
+
+def bind_views(
+    *views,
+    timeline: ScoreTimeline | None = None,
+) -> Callable[[TimelineStep, list], None]:
+    """Build an ``on_step`` callback synchronizing any number of parallel views.
+
+    Each view must implement ``update_from_state(state: ActivePitchState)``.
+    When ``timeline`` is omitted, active notes are tracked incrementally across
+    steps (respecting ``Tie`` continuations).
+    """
+    view_tuple = tuple(views)
+    active_by_id: dict[str, object] = {}
+
+    def _on_step(step: TimelineStep, anims: list) -> None:
+        del anims
+        if timeline is not None:
+            state = active_pitch_state_from_step(step, timeline=timeline)
+        else:
+            state = active_pitch_state_from_step(step, previously_active=active_by_id)
+            active_ids = {n.note_id for n in state.notes}
+            for nid in list(active_by_id):
+                if nid not in active_ids:
+                    active_by_id.pop(nid, None)
+            for atk in step.attacks:
+                active_by_id[atk.event.id] = atk
+        for view in view_tuple:
+            view.update_from_state(state)
+
+    return _on_step
 
 
 class ScorePlayer:
@@ -56,6 +88,7 @@ class ScorePlayer:
         default_color=GOLD_C,
         base_color=WHITE,
         playhead_color=GOLD_C,
+        views: Iterable[object] = (),
     ):
         self.scene = scene
         self.score = score
@@ -70,6 +103,7 @@ class ScorePlayer:
         self.default_color = default_color
         self.base_color = base_color
         self.playhead_color = playhead_color
+        self.views = tuple(views)
 
         self._selection_color_by_id: dict[str, object] = {}
         for sel, color in selection_colors:
@@ -234,10 +268,13 @@ class ScorePlayer:
         include_dynamics: bool = True,
         max_anim_seconds: float = 0.24,
         on_step: Callable[[TimelineStep, list], None] | None = None,
+        views: Iterable[object] | None = None,
+        clear_views_on_end: bool = True,
     ) -> ScoreTimeline:
         """Play the score (or a measure slice) with frame-locked sync, highlights, and cursor."""
         fps = float(self.scene.camera.frame_rate)
         start_clock = float(self.scene.renderer.time)
+        bound_views = tuple(self.views if views is None else views)
         timeline = self.build_timeline(
             start_measure=start_measure,
             end_measure=end_measure,
@@ -402,16 +439,28 @@ class ScorePlayer:
                     target_line = self._make_playhead(target_x, y0, y1)
                     anims.append(playhead.animate.become(target_line))
 
+            if bound_views:
+                pitch_state = active_pitch_state_from_step(step, timeline=timeline)
+                for view in bound_views:
+                    view.update_from_state(pitch_state)
+
             if on_step is not None:
                 on_step(step, anims)
 
             if anims:
                 self.scene.play(*anims, run_time=anim_dur)
 
-        # Wait to exact end_seconds and clean up playhead.
+        # Wait to exact end_seconds and clean up playhead and parallel views.
         tail_gap = timeline.end_seconds - float(self.scene.renderer.time)
         if tail_gap > (0.5 / fps):
             self.scene.wait(tail_gap)
+        if bound_views and clear_views_on_end:
+            empty_state = ActivePitchState.empty(time_seconds=timeline.end_seconds)
+            for view in bound_views:
+                if hasattr(view, "clear"):
+                    view.clear()
+                else:
+                    view.update_from_state(empty_state)
         if playhead is not None:
             self.scene.play(FadeOut(playhead), run_time=max(1.0 / fps, 0.20))
 
