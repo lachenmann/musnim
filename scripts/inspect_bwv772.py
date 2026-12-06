@@ -1,7 +1,11 @@
 """Validate J. S. Bach BWV 772 mm. 1-4 auto-extracted manifest and Layer A SVG."""
 from collections import Counter
 from pathlib import Path
+import sys
 from xml.etree import ElementTree as ET
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from musnim import LilyPondRenderer
 from musnim.score_drawing_mobject import DrawingScore
