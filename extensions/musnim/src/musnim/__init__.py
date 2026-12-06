@@ -8,6 +8,30 @@ from .engraving import (
     EngravingArtifacts, LilyPondError, LilyPondRenderer,
     semantic_note_ids, validate_note_coverage,
 )
+from .pitch_space import (
+    ActiveNoteSnapshot,
+    ActivePitchState,
+    CircleNodeSpec,
+    KeySpec,
+    KeyboardLayout,
+    PitchClassCircleLayout,
+    TonnetzLayout,
+    TonnetzNodeSpec,
+    TonnetzTriangleSpec,
+    active_pitch_state_from_step,
+    build_active_pitch_state,
+    build_keyboard_layout,
+    build_pitch_class_circle,
+    build_tonnetz_layout,
+    detect_triads,
+    format_pitch_name,
+    midi_to_pitch_class,
+    parse_scientific_pitch,
+    pitch_class_name,
+    pitch_to_midi,
+    pitch_to_pitch_class,
+    relative_pitch_ratios,
+)
 from .selection import ScoreLayerIndex, ScoreSelection
 from .svg_text import count_svg_text_nodes, outline_svg_text
 from .timeline import (
@@ -16,6 +40,26 @@ from .timeline import (
 )
 
 __version__ = "0.1.0a0"
+
+_LAZY_MANIM_EXPORTS: dict[str, tuple[str, str]] = {
+    "PianoKeyboardView": (".views", "PianoKeyboardView"),
+    "PitchClassCircleView": (".views", "PitchClassCircleView"),
+    "TonnetzView": (".views", "TonnetzView"),
+    "ScorePlayer": (".playback", "ScorePlayer"),
+    "bind_views": (".playback", "bind_views"),
+}
+
+
+def __getattr__(name: str):
+    if name in _LAZY_MANIM_EXPORTS:
+        from importlib import import_module
+
+        mod_name, attr = _LAZY_MANIM_EXPORTS[name]
+        module = import_module(mod_name, __name__)
+        return getattr(module, attr)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "JUST", "PYTHAGOREAN", "cents", "fifth_chain",
     "monochord_frequency_ratios", "pitch_to_ratio", "reduce_octave",
@@ -25,4 +69,14 @@ __all__ = [
     "ScoreLayerIndex", "ScoreSelection",
     "CursorKeyframe", "CursorTrack", "ScoreTimeline", "TimelineStep",
     "frame_locked_step_budget", "simulate_frame_locked_clock",
+    "ActiveNoteSnapshot", "ActivePitchState", "CircleNodeSpec",
+    "KeySpec", "KeyboardLayout", "PitchClassCircleLayout",
+    "TonnetzLayout", "TonnetzNodeSpec", "TonnetzTriangleSpec",
+    "active_pitch_state_from_step", "build_active_pitch_state",
+    "build_keyboard_layout", "build_pitch_class_circle",
+    "build_tonnetz_layout", "detect_triads", "format_pitch_name",
+    "midi_to_pitch_class", "parse_scientific_pitch", "pitch_class_name",
+    "pitch_to_midi", "pitch_to_pitch_class", "relative_pitch_ratios",
+    "PianoKeyboardView", "PitchClassCircleView", "TonnetzView",
+    "ScorePlayer", "bind_views",
 ]
