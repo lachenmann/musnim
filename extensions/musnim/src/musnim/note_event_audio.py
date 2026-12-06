@@ -18,6 +18,9 @@ from .audio import BASE_C4_HZ
 from .engraving import LilyPondError
 from .ratios import pitch_to_ratio
 from .semantic_notes import DynamicEvent, NoteEvent
+from .tempo_map import TempoMap
+
+AVAILABLE_TIMBRES: tuple[str, ...] = ("pure", "default", "piano_warm", "harpsichord")
 
 # Opt-in dynamic gain multipliers for expressive playback when dynamics are supplied.
 DYNAMIC_GAIN_MULTIPLIERS: dict[str, float] = {
@@ -124,12 +127,12 @@ def make_note_schedule(
     seconds_per_beat: float = 3.0,
     polyphonic: bool = False,
     tuning: str = "pilot",
+    tempo_map: TempoMap | None = None,
 ) -> tuple[ScheduledNote, ...]:
     """Produce a time-and-frequency contract for monophonic or polyphonic scenes."""
-    if (
-        not isfinite(lead_in_seconds) or lead_in_seconds < 0
-        or not isfinite(seconds_per_beat) or seconds_per_beat <= 0
-    ):
+    if not isfinite(lead_in_seconds) or lead_in_seconds < 0:
+        raise LilyPondError("Parámetros temporales del calendario inválidos")
+    if tempo_map is None and (not isfinite(seconds_per_beat) or seconds_per_beat <= 0):
         raise LilyPondError("Parámetros temporales del calendario inválidos")
     if not events:
         raise LilyPondError("Se requiere al menos una nota para la demostración")
@@ -149,8 +152,13 @@ def make_note_schedule(
         duration_beats = (
             float(event.duration * 4) if event.duration is not None else event.duration_beats
         )
-        start = lead_in_seconds + onset_beats * seconds_per_beat
-        duration = duration_beats * seconds_per_beat
+        if tempo_map is not None:
+            s_rel, e_rel = tempo_map.span_seconds(onset_beats, onset_beats + duration_beats)
+            start = lead_in_seconds + s_rel
+            duration = e_rel - s_rel
+        else:
+            start = lead_in_seconds + onset_beats * seconds_per_beat
+            duration = duration_beats * seconds_per_beat
         if duration <= 0 or not isfinite(start) or not isfinite(duration):
             raise LilyPondError(f"Duración inválida de {event.id}")
         if not polyphonic and result and start < result[-1].end_seconds - 1e-7:
@@ -185,36 +193,20 @@ def _gain_multiplier_for_span(
     return DYNAMIC_GAIN_MULTIPLIERS.get(active.text.lower(), 1.0)
 
 
-def synthesize_scheduled_notes(
-    destination: str | Path,
-    schedule: tuple[ScheduledNote, ...],
+def _render_tone_waveform(
+    t: np.ndarray,
+    length: float,
+    frequency: float,
     *,
-    sample_rate: int = 22050,
-    include_low_c_intro: bool = True,
-    dynamics: tuple[DynamicEvent, ...] | None = None,
-    gain_scale: float = 1.0,
-) -> Path:
-    """Render a deterministic 16-bit WAV using the exact event schedule.
+    sample_rate: int,
+    timbre: str,
+    dynamic_multiplier: float,
+) -> np.ndarray:
+    """Synthesize one continuous tone span in pure NumPy according to ``timbre``."""
+    nyquist_limit = 0.46 * sample_rate
 
-    When ``dynamics`` is provided (opt-in), note gains scale smoothly by the
-    active dynamic marking (e.g. ff vs p) while preserving relative contrast
-    before peak normalization.
-    """
-    if sample_rate < 8000:
-        raise ValueError("Sample rate must be at least 8000 Hz")
-    if not schedule:
-        raise ValueError("The event schedule must contain notes")
-    duration_seconds = max(note.end_seconds for note in schedule)
-    total_samples = int(round(duration_seconds * sample_rate))
-    samples = np.zeros(total_samples, dtype=np.float64)
-
-    def add_tone(start: float, length: float, frequency: float, gain: float):
-        low = int(round(start * sample_rate))
-        high = min(total_samples, int(round((start + length) * sample_rate)))
-        if high <= low:
-            return
-        t = np.arange(high - low, dtype=np.float64) / sample_rate
-        # A brief release makes successive tones meet without clicks.
+    if timbre in ("pure", "default"):
+        # Preserved bit-for-bit for backward compatibility with all prior FFT tests.
         envelope = np.minimum.reduce((
             np.ones_like(t),
             t / 0.07,
@@ -223,10 +215,131 @@ def synthesize_scheduled_notes(
         partials = np.zeros_like(t)
         for k, weight in ((1, 1.0), (2, 0.22), (3, 0.09), (4, 0.04)):
             partials += weight * np.sin(2 * np.pi * frequency * k * t)
-        samples[low:high] += gain * envelope * partials
+        return envelope * partials
+
+    # Brightness scalar in [0.25, 1.15] driven smoothly by active dynamic (ff brighter than p).
+    brightness = float(np.clip((dynamic_multiplier - 0.35) / 1.15, 0.20, 1.15))
+
+    if timbre == "piano_warm":
+        # Smooth hammer onset (~10ms) + natural damper release tail without clicks.
+        attack = 1.0 - np.exp(-t / 0.0045)
+        release_dur = min(0.11, max(0.025, 0.22 * length))
+        release = np.clip((length - t) / release_dur, 0.0, 1.0)
+        # Subtle warm hammer-felt transient burst during first ~22ms.
+        hammer = 0.08 * brightness * np.exp(-t / 0.012) * np.sin(2 * np.pi * min(frequency * 2.01, nyquist_limit) * t)
+
+        # Register-aware base decay: bass sustains longer & warmer; treble decays crisper.
+        pitch_factor = float(np.clip(np.log2(max(frequency, 32.0) / 130.81), -1.5, 3.0))
+        base_decay = max(0.28, 0.55 + 0.18 * pitch_factor)
+        # Gentle acoustic piano stiffness coefficient.
+        inharmonicity = 0.00016
+
+        # Bass strings emphasize 2nd/3rd partials for warm clarity; treble favors crystalline fundamental.
+        bass_boost = float(np.clip((180.0 - frequency) / 140.0, 0.0, 1.0))
+        base_weights = (
+            1.00,
+            0.38 + 0.22 * bass_boost,
+            0.18 + 0.10 * bass_boost,
+            0.10,
+            0.065,
+            0.042,
+            0.026,
+            0.016,
+        )
+        partials = np.zeros_like(t)
+        for k, base_w in enumerate(base_weights, start=1):
+            fk = frequency * k * np.sqrt(1.0 + inharmonicity * (k * k))
+            if fk >= nyquist_limit:
+                break
+            # Higher partials scale strongly with dynamic brightness and decay faster.
+            dyn_tilt = 1.0 if k == 1 else (0.35 + 0.85 * (brightness ** (0.45 * (k - 1))))
+            k_decay = base_decay * (1.0 + 0.52 * ((k - 1) ** 1.35))
+            partials += (base_w * dyn_tilt) * np.exp(-k_decay * t) * np.sin(2 * np.pi * fk * t)
+
+        return attack * release * (partials + hammer)
+
+    if timbre == "harpsichord":
+        # Brisk quill pluck (~4ms), rich bright upper partials, lively decay for counterpoint clarity.
+        attack = 1.0 - np.exp(-t / 0.0018)
+        release_dur = min(0.045, max(0.015, 0.20 * length))
+        release = np.clip((length - t) / release_dur, 0.0, 1.0)
+        pitch_factor = float(np.clip(np.log2(max(frequency, 65.0) / 261.63), -1.0, 2.5))
+        base_decay = max(0.95, 1.45 + 0.35 * pitch_factor)
+
+        weights = (1.00, 0.62, 0.44, 0.30, 0.22, 0.15, 0.11, 0.08, 0.055, 0.038)
+        partials = np.zeros_like(t)
+        for k, base_w in enumerate(weights, start=1):
+            fk = frequency * k
+            if fk >= nyquist_limit:
+                break
+            dyn_tilt = 1.0 if k == 1 else (0.65 + 0.45 * brightness)
+            k_decay = base_decay * (1.0 + 0.28 * (k - 1))
+            partials += (base_w * dyn_tilt) * np.exp(-k_decay * t) * np.sin(2 * np.pi * fk * t)
+
+        return attack * release * partials
+
+    raise ValueError(
+        f"Timbre desconocido: {timbre!r}. Opciones válidas: {', '.join(AVAILABLE_TIMBRES)}"
+    )
+
+
+def synthesize_scheduled_notes(
+    destination: str | Path,
+    schedule: tuple[ScheduledNote, ...],
+    *,
+    sample_rate: int = 22050,
+    include_low_c_intro: bool = True,
+    dynamics: tuple[DynamicEvent, ...] | None = None,
+    gain_scale: float = 1.0,
+    timbre: str = "pure",
+) -> Path:
+    """Render a deterministic 16-bit WAV using the exact event schedule.
+
+    Parameters
+    ----------
+    timbre:
+        ``'pure'`` / ``'default'`` preserves the original didactic additive
+        synthesizer; ``'piano_warm'`` adds warm dynamic-sensitive piano
+        harmonics; ``'harpsichord'`` provides crisp plucked baroque clarity.
+    """
+    if sample_rate < 8000:
+        raise ValueError("Sample rate must be at least 8000 Hz")
+    if not schedule:
+        raise ValueError("The event schedule must contain notes")
+    timbre_norm = timbre.lower().strip()
+    if timbre_norm not in AVAILABLE_TIMBRES:
+        raise ValueError(
+            f"Timbre desconocido: {timbre!r}. Opciones válidas: {', '.join(AVAILABLE_TIMBRES)}"
+        )
+
+    duration_seconds = max(note.end_seconds for note in schedule)
+    total_samples = int(round(duration_seconds * sample_rate))
+    samples = np.zeros(total_samples, dtype=np.float64)
+
+    def add_tone(
+        start: float,
+        length: float,
+        frequency: float,
+        gain: float,
+        dynamic_multiplier: float = 1.0,
+    ):
+        low = int(round(start * sample_rate))
+        high = min(total_samples, int(round((start + length) * sample_rate)))
+        if high <= low:
+            return
+        t = np.arange(high - low, dtype=np.float64) / sample_rate
+        wave_chunk = _render_tone_waveform(
+            t,
+            length,
+            frequency,
+            sample_rate=sample_rate,
+            timbre=timbre_norm,
+            dynamic_multiplier=dynamic_multiplier,
+        )
+        samples[low:high] += gain * wave_chunk
 
     if include_low_c_intro and duration_seconds >= 8.0:
-        add_tone(1.0, 6.0, BASE_C4_HZ / 2.0, 0.22)
+        add_tone(1.0, 6.0, BASE_C4_HZ / 2.0, 0.22, dynamic_multiplier=0.8)
 
     events_by_id = {item.event.id: item.event for item in schedule}
     for span in resolve_tied_audio_spans(schedule):
@@ -236,11 +349,20 @@ def synthesize_scheduled_notes(
             span.duration_seconds,
             span.frequency_hz,
             0.28 * multiplier,
+            dynamic_multiplier=multiplier,
         )
 
-    peak = max(float(np.max(np.abs(samples))), 1.0)
+    # Anti-clipping normalization preserving dynamic contrast and gain_scale.
+    if timbre_norm in ("pure", "default"):
+        peak = max(float(np.max(np.abs(samples))), 1.0)
+        headroom = 1.0
+    else:
+        peak = max(float(np.max(np.abs(samples))), 1e-6)
+        headroom = 0.94
+
     clamped_scale = max(0.0, min(1.0, float(gain_scale)))
-    pcm = np.asarray(samples / peak * clamped_scale * 32766, dtype="<i2")
+    normalized = np.clip((samples / peak) * headroom * clamped_scale, -1.0, 1.0)
+    pcm = np.asarray(normalized * 32766, dtype="<i2")
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as audio:

@@ -19,6 +19,7 @@ from .note_event_audio import (
     resolve_tied_audio_spans,
 )
 from .semantic_notes import NoteEvent, RestEvent
+from .tempo_map import TempoMap
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,8 @@ def simulate_frame_locked_clock(
         if wait_before > 0.0:
             rendered += max(1, round(wait_before * fps)) / float(fps)
         max_drift = max(max_drift, abs(rendered - t))
-        rendered += max(1, round(anim_dur * fps)) / float(fps)
+        if nxt > t + 1e-6:
+            rendered += max(1, round(anim_dur * fps)) / float(fps)
     if end_time > rendered + (0.5 / float(fps)):
         rendered += max(1, round((end_time - rendered) * fps)) / float(fps)
     max_drift = max(max_drift, abs(rendered - end_time))
@@ -142,6 +144,7 @@ class ScoreTimeline:
     audio_spans: tuple[AudioSpan, ...]
     steps: tuple[TimelineStep, ...]
     rests: tuple[RestEvent, ...] = ()
+    tempo_map: TempoMap | None = None
 
     @property
     def seconds_per_beat(self) -> float:
@@ -174,9 +177,11 @@ class ScoreTimeline:
         polyphonic: bool = True,
         tuning: str = "just",
         measure_range: tuple[int, int] | None = None,
+        tempo_map: TempoMap | None = None,
     ) -> ScoreTimeline:
-        if not isfinite(bpm) or bpm <= 0:
-            raise LilyPondError(f"Tempo BPM inválido: {bpm!r}")
+        if tempo_map is None:
+            if not isfinite(bpm) or bpm <= 0:
+                raise LilyPondError(f"Tempo BPM inválido: {bpm!r}")
         if not isfinite(lead_in_seconds) or lead_in_seconds < 0:
             raise LilyPondError(f"lead_in_seconds inválido: {lead_in_seconds!r}")
 
@@ -228,53 +233,77 @@ class ScoreTimeline:
                 )
             )
 
-        spb = 60.0 / float(bpm)
+        effective_map = tempo_map if tempo_map is not None else TempoMap.constant(bpm)
+        local_map = (
+            effective_map.shifted(beat_offset)
+            if beat_offset != 0
+            else effective_map
+        )
+        eff_bpm = float(effective_map.bpm_at(beat_offset)) if tempo_map is not None else float(bpm)
+        spb = 60.0 / eff_bpm
+
         schedule = make_note_schedule(
             tuple(shifted_events),
             lead_in_seconds=lead_in_seconds,
             seconds_per_beat=spb,
             polyphonic=polyphonic,
             tuning=tuning,
+            tempo_map=local_map if tempo_map is not None else None,
         )
         audio_spans = resolve_tied_audio_spans(schedule)
 
-        attacks_by_beat: dict[Fraction, list[ScheduledNote]] = defaultdict(list)
-        releases_by_beat: dict[Fraction, list[ScheduledNote]] = defaultdict(list)
-        rests_by_beat: dict[Fraction, list[RestEvent]] = defaultdict(list)
+        # Group simultaneous events by (rounded_time_us, beat) so caesura releases and attacks stay distinct.
+        bucket_attacks: dict[tuple[int, Fraction], list[ScheduledNote]] = defaultdict(list)
+        bucket_releases: dict[tuple[int, Fraction], list[ScheduledNote]] = defaultdict(list)
+        bucket_rests: dict[tuple[int, Fraction], list[RestEvent]] = defaultdict(list)
+        bucket_time: dict[tuple[int, Fraction], float] = {}
+
+        def _t_key(t_sec: float, orig_beat: Fraction) -> tuple[int, Fraction]:
+            key = (int(round(t_sec * 1_000_000)), orig_beat)
+            bucket_time.setdefault(key, t_sec)
+            return key
 
         for item in schedule:
-            start_b = item.event.onset_exact_beats
+            start_b = item.event.onset_exact_beats + beat_offset
             end_b = start_b + item.event.duration_exact_beats
-            attacks_by_beat[start_b].append(item)
-            releases_by_beat[end_b].append(item)
+            bucket_attacks[_t_key(item.start_seconds, start_b)].append(item)
+            bucket_releases[_t_key(item.end_seconds, end_b)].append(item)
 
         for rest in rest_list:
             raw_b = rest.onset * 4 if rest.onset is not None else Fraction(rest.onset_beats).limit_denominator(1024)
             rel_b = raw_b - beat_offset
             if rel_b >= 0:
-                rests_by_beat[rel_b].append(rest)
+                t_rest = (
+                    lead_in_seconds + local_map.beat_to_seconds(rel_b, side="right")
+                    if tempo_map is not None
+                    else lead_in_seconds + float(rel_b) * spb
+                )
+                bucket_rests[_t_key(t_rest, raw_b)].append(rest)
 
-        all_beats = sorted(
-            set(attacks_by_beat) | set(releases_by_beat) | set(rests_by_beat)
+        all_keys = sorted(
+            set(bucket_attacks) | set(bucket_releases) | set(bucket_rests),
+            key=lambda k: (k[0], k[1]),
         )
         steps = tuple(
             TimelineStep(
-                beat=b + beat_offset,
-                time_seconds=lead_in_seconds + float(b) * spb,
-                attacks=tuple(attacks_by_beat.get(b, ())),
-                releases=tuple(releases_by_beat.get(b, ())),
-                rests=tuple(rests_by_beat.get(b, ())),
+                beat=orig_beat,
+                time_seconds=bucket_time[key],
+                attacks=tuple(bucket_attacks.get(key, ())),
+                releases=tuple(bucket_releases.get(key, ())),
+                rests=tuple(bucket_rests.get(key, ())),
             )
-            for b in all_beats
+            for key in all_keys
+            for (_, orig_beat) in (key,)
         )
         return cls(
-            bpm=float(bpm),
+            bpm=eff_bpm,
             lead_in_seconds=float(lead_in_seconds),
             beat_offset=beat_offset,
             schedule=schedule,
             audio_spans=audio_spans,
             steps=steps,
             rests=rest_list,
+            tempo_map=effective_map,
         )
 
     def active_notes_at(self, time_seconds: float) -> tuple[ScheduledNote, ...]:
