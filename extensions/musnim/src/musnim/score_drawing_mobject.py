@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
+
+from manim import VGroup
 
 from .engraving import LilyPondError
 from .ledger_lines import (
@@ -20,7 +23,9 @@ from .score_layers import (
     require_score_layer,
     select_score_layers,
 )
+from .selection import ScoreLayerIndex, ScoreSelection
 from .semantic_mobject import SemanticScore
+from .semantic_notes import NoteEvent
 
 
 def _mobject_bbox(mob) -> BoundingBox:
@@ -30,6 +35,65 @@ def _mobject_bbox(mob) -> BoundingBox:
         y_min=float(mob.get_bottom()[1]),
         y_max=float(mob.get_top()[1]),
     )
+
+
+@dataclass(frozen=True)
+class SelectionBundle:
+    """Resolved, deduplicated Manim VMobjects belonging to a ScoreSelection."""
+
+    selection: ScoreSelection
+    noteheads: tuple = ()
+    stems: tuple = ()
+    ledgers: tuple = ()
+    accidentals: tuple = ()
+    dots: tuple = ()
+    flags: tuple = ()
+    beams: tuple = ()
+    ties: tuple = ()
+    slurs: tuple = ()
+    articulations: tuple = ()
+    tuplets: tuple = ()
+    dynamics: tuple = ()
+    hairpins: tuple = ()
+    text_scripts: tuple = ()
+    lyrics: tuple = ()
+
+    @property
+    def mobjects(self) -> tuple:
+        """Deduplicated flat tuple of the original VMobject references."""
+        seen: set[int] = set()
+        ordered = []
+        for group in (
+            self.ledgers,
+            self.accidentals,
+            self.stems,
+            self.beams,
+            self.flags,
+            self.dots,
+            self.noteheads,
+            self.ties,
+            self.slurs,
+            self.articulations,
+            self.tuplets,
+            self.dynamics,
+            self.hairpins,
+            self.text_scripts,
+            self.lyrics,
+        ):
+            for mob in group:
+                key = id(mob)
+                if key not in seen:
+                    seen.add(key)
+                    ordered.append(mob)
+        return tuple(ordered)
+
+    def as_vgroup(self) -> VGroup:
+        """Return a VGroup referencing the original VMobjects (for bounds / in-place animations)."""
+        return VGroup(*self.mobjects)
+
+    def clone(self) -> VGroup:
+        """Return an independent deep copy of the bundle without mutating the source score."""
+        return VGroup(*(mob.copy() for mob in self.mobjects))
 
 
 class DrawingScore(SemanticScore):
@@ -518,4 +582,80 @@ class DrawingScore(SemanticScore):
         return tuple(
             mobjects[(seg.spanner_id, seg.index)]
             for seg in assoc.ledgers_for_notes(musical_ids)
+        )
+
+    def select(self, events: Iterable[NoteEvent]) -> ScoreSelection:
+        """Create a chainable ScoreSelection bound to this score's SVG layers and refs."""
+        return ScoreSelection.from_score(self, events)
+
+    def bundle(
+        self,
+        selection: ScoreSelection | Iterable[str],
+        *,
+        include_shared_beams: bool = False,
+        include_slurs: bool = True,
+        include_ties: bool = True,
+        include_articulations: bool = True,
+        include_tuplets: bool = True,
+        include_dynamics: bool = False,
+        include_hairpins: bool = False,
+        include_text_scripts: bool = False,
+        include_lyrics: bool = False,
+        staff_by_note: Mapping[str, str] | None = None,
+    ) -> SelectionBundle:
+        """Package a ScoreSelection into deduplicated VMobject layers without duplicating submobjects."""
+        if isinstance(selection, ScoreSelection):
+            sel = selection
+            note_ids = sel.ids
+        else:
+            note_ids = tuple(selection)
+            sel = ScoreSelection((), layer_index=ScoreLayerIndex(self.score_layers, self.note_refs))
+
+        if not note_ids:
+            return SelectionBundle(selection=sel)
+
+        index = ScoreLayerIndex(self.score_layers, self.note_refs)
+        noteheads = tuple(self.note(nid) for nid in note_ids)
+        stems = self.stems_for_notes(note_ids)
+        ledgers = self.ledgers_for_notes(note_ids, staff_by_note=staff_by_note)
+        accidentals = self.accidentals_for_notes(note_ids)
+        dots = self.dots_for_notes(note_ids)
+        flags = self.flags_for_notes(note_ids)
+
+        beam_refs = index.owned_layers(
+            note_ids, role="beam", exclusive=not include_shared_beams
+        )
+        beams = tuple(
+            mob for ref in beam_refs if (mob := self._try_resolve_graphic(ref)) is not None
+        )
+        ties = self.ties_for_notes(note_ids) if include_ties else ()
+        slurs = self.slurs_for_notes(note_ids) if include_slurs else ()
+        articulations = (
+            self.articulations_for_notes(note_ids) if include_articulations else ()
+        )
+        tuplets = self.tuplets_for_notes(note_ids) if include_tuplets else ()
+        dynamics = self.dynamics_for_notes(note_ids) if include_dynamics else ()
+        hairpins = self.hairpins_for_notes(note_ids) if include_hairpins else ()
+        text_scripts = (
+            self.text_scripts_for_notes(note_ids) if include_text_scripts else ()
+        )
+        lyrics = self.lyrics_for_notes(note_ids) if include_lyrics else ()
+
+        return SelectionBundle(
+            selection=sel,
+            noteheads=noteheads,
+            stems=stems,
+            ledgers=ledgers,
+            accidentals=accidentals,
+            dots=dots,
+            flags=flags,
+            beams=beams,
+            ties=ties,
+            slurs=slurs,
+            articulations=articulations,
+            tuplets=tuplets,
+            dynamics=dynamics,
+            hairpins=hairpins,
+            text_scripts=text_scripts,
+            lyrics=lyrics,
         )

@@ -192,6 +192,7 @@ def synthesize_scheduled_notes(
     sample_rate: int = 22050,
     include_low_c_intro: bool = True,
     dynamics: tuple[DynamicEvent, ...] | None = None,
+    gain_scale: float = 1.0,
 ) -> Path:
     """Render a deterministic 16-bit WAV using the exact event schedule.
 
@@ -238,7 +239,8 @@ def synthesize_scheduled_notes(
         )
 
     peak = max(float(np.max(np.abs(samples))), 1.0)
-    pcm = np.asarray(samples / peak * 32766, dtype="<i2")
+    clamped_scale = max(0.0, min(1.0, float(gain_scale)))
+    pcm = np.asarray(samples / peak * clamped_scale * 32766, dtype="<i2")
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as audio:
