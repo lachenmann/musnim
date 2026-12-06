@@ -107,13 +107,26 @@ La paridad entre macOS, Windows y Linux **NO** se evalúa por hash SHA-256 bit a
   - `BACH_720P30`: `19.78 s` (`1280×720 @ 30.03 fps`, H.264/AAC) — **PASS**
   - `CHOPIN_720P30`: `27.599 s` (`1280×720 @ 30.001 fps`, H.264/AAC, RMS `ff=7029.4` / `p=2745.1` = **2.56×**) — **PASS**
 
-### Plantilla para registrar Windows y Linux locales
+### Referencia verificada: Windows 11 (`AMD64`, `D:\Proyectos\musnim`)
+- **Fecha:** `2026-12-06`
+- **Entorno:** Python `3.12.14`, Manim `0.22.0`, PyCairo `1.29.0 (cairo 1.18.4)`, PyAV `16.1.0`, LilyPond `2.26.0`, FFmpeg `9.1`.
+- **Suite `pytest`:** `126 passed in 7.17s`.
+- **Diagnósticos SVG y métricas:** `polyphonic_m3_2` (`0 <text>`, `22` notas, `21/0` ledgers), `bach_bwv772` (`0 <text>`, `87` notas, `11/0` ledgers), `chopin_op28_20` (`0 <text>`, `131` notas, `128/0` ledgers) — **100 % idénticos a macOS y Linux CI**.
+- **Bounding boxes Capa B (Chopin, `scale_to_fit_width(11.6)`):** `Largo` `1.6156 × 0.4052`, `rit.` `0.2359 × 0.1777`, números de compás `2`–`5`, `ff` `0.3670 × 0.2893`, `p` `0.2191 × 0.1959` (dinámicas Emmentaler idénticas al 4.º decimal; texto serif dentro de `±13 %` por Times New Roman GDI vs. Times CoreText).
+- **QA de renders:**
+  - `M3.1`: `20.032 s` (`854×480 @ 15.0 fps`, H.264/AAC) — **PASS**
+  - `M3.2`: `22.067 s` (`854×480 @ 15.0 fps`, H.264/AAC) — **PASS**
+  - `BACH_720P30`: `19.78 s` (`1280×720 @ 30.03 fps`, H.264/AAC) — **PASS**
+  - `CHOPIN_720P30`: `27.599 s` (`1280×720 @ 30.001 fps`, H.264/AAC, RMS `ff=7029.0` / `p=2745.2` = **2.56×**) — **PASS**
+- **Nota técnica corregida:** durante esta validación real en Windows se detectó que el subproceso `scripts/verify_lilypond.py` invocado con pipes sin `PYTHONUTF8=1` caía en `cp1252` al imprimir `→`. Corregido forzando `PYTHONUTF8=1` y `PYTHONIOENCODING=utf-8` en `verify_platform_parity.py` y reconfigurando `stdout`/`stderr` a UTF-8 en los 4 scripts heredados (`verify_lilypond.py`, `inspect_semantic_notes.py`, `inspect_score_drawing.py`, `inspect_polyphonic_score.py`).
+
+### Tabla comparativa de paridad entre plataformas
 
 | Plataforma | Fecha | Python / Manim / PyCairo / LilyPond | `pytest` | 6 SVG diag (`<text>` / unassigned) | M3.1 / M3.2 | Bach 720p30 | Chopin 720p30 (RMS `ff`/`p`) | Estado |
 |---|---|---|---|---|---|---|---|---|
-| **macOS arm64** | 2026-12-06 | 3.12.16 / 0.22.0 / 1.29.0 / 2.26.0 | 126 passed | 6/6 OK (`0` / `0`) | 20.03s / 22.07s | 19.78s @ 30fps | 27.60s @ 30fps (`2.56×`) | **OK** |
-| **Linux (CI `ubuntu-latest`)** | _auto-CI_ | 3.12 / 0.22.0 / PyCairo / 2.26.0 | _ver run CI_ | 6/6 OK (`0` / `0`) | _local_ | _local_ | _local_ | _ver PR_ |
-| **Windows x64 (`D:\Proyectos\musnim`)** | _pendiente_ | _completar de `windows_amd64_parity_report.md`_ | | | | | | _pendiente_ |
+| **macOS arm64** | 2026-12-06 | 3.12.16 / 0.22.0 / 1.29.0 (cairo 1.18.6) / 2.26.0 | 126 passed (3.75s) | 6/6 OK (`0` / `0`) | 20.032s / 22.067s | 19.78s @ 30.03fps | 27.599s @ 30.001fps (`2.56×`) | **OK** |
+| **Windows 11 AMD64 (`D:\Proyectos\musnim`)** | 2026-12-06 | 3.12.14 / 0.22.0 / 1.29.0 (cairo 1.18.4) / 2.26.0 | 126 passed (7.17s) | 6/6 OK (`0` / `0`) | 20.032s / 22.067s | 19.78s @ 30.03fps | 27.599s @ 30.001fps (`2.56×`) | **OK** |
+| **Linux CI (`ubuntu-latest`, `x86_64`)** | 2026-12-06 | 3.12.16 / 0.22.0 / 1.29.0 (cairo 1.18.4) / 2.26.0 | 122 passed, 4 skipped (1.61s) | 6/6 OK (`0` / `0`) | _CI sin render_ | _CI sin render_ | _CI sin render_ | **OK (CI)** |
 | **Linux local (Ubuntu/Mint)** | _pendiente_ | _completar de `linux_x86_64_parity_report.md`_ | | | | | | _pendiente_ |
 
 ---
