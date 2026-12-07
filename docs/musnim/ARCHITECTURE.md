@@ -1,54 +1,45 @@
-# Arquitectura Musnim v0.1
+# Arquitectura Musnim `0.1.0`
 
-                Manim Community (fork actualizable)
-                           |
-                 extensions/musnim
-                  /       |       \
-              ratios   engraving   audio
-                  \       |       /
-                    projects/ZAR-001
-                         |
-                  LilyPond + MathTex
-                         |
-                    render Manim
+```text
+               Manim Community 0.22.x (fork actualizable)
+                                  |
+                         extensions/musnim
+        +-------------------------+-------------------------+
+        |                                                   |
+  Núcleo Python puro (CI sin Manim)             Capa Manim (carga perezosa PEP 562)
+  - ratios.py           (acústica Fraction)     - score_drawing_mobject.py (DrawingScore)
+  - engraving.py        (LilyPond + musnim.ily) - analysis.py              (Spotlight, HarmonicRow...)
+  - svg_text.py         (PyCairo <text>->path)  - views.py                 (Keyboard, Circle, Tonnetz)
+  - score_layers.py     (capas semánticas SVG)  - writing.py               (WriteScoreFrame, Draw)
+  - ledger_lines.py     (líneas adicionales)    - camera.py                (ScoreCamera)
+  - semantic_notes.py   (manifiesto .events)    - playback.py              (ScorePlayer)
+  - selection.py        (ScoreSelection)
+  - tempo_map.py        (rubato / caesura)
+  - timeline.py         (reloj frame-locked)
+  - pitch_space.py      (geometría + re-ataque)
+  - writing_plan.py     (orden caligráfico)
+  - note_event_audio.py (5 timbres + dinámicas)
+  - video_qa.py         (ffprobe QA)
+  - scaffold.py / cli.py (musnim new/inspect/doctor)
+                                  |
+                  projects/studies/* & projects/ZAR-001
+                                  |
+                      LilyPond 2.26.0 + Manim + FFmpeg
+```
 
-## Contratos técnicos
+## Principios y contratos técnicos
 
-1. Las razones acústicas son Fraction exactas.
-2. Las partituras usan LilyPond y producen SVG vectorial.
-3. Cada nota animable deberá conservar un ID semántico estable:
-   data-musnim-id. El orden de los elementos en el árbol SVG describe el
-   grabado y puede diferir del orden musical. El contrato temporal inicial
-   está en projects/ZAR-001/score/naturmotiv_events.json (IDs, alturas,
-   inicios y duraciones). validate_note_coverage verifica igualdad exacta
-   de IDs y preserva el orden musical. La selección geométrica por ID
-   se implementará y comprobará en el siguiente hito; el prototipo
-   todavía importa el SVG entero.
-4. cues.json define tiempos del prototipo, independientes de los
-   tiempos de interpretación de una grabación específica.
-5. Las grabaciones externas requieren autorización o régimen
-   de uso comprobado antes de incorporarlas al código.
-6. Windows, macOS y Linux son plataformas objetivo. La CI de M0
-   prueba lógica Python, con integración gráfica prevista en M1.
-
-## Decisiones
-
-Se reserva el núcleo de Manim original para facilitar la sincronización
-desde upstream. El código propio se concentra en extensions/musnim,
-projects/ZAR-001 y docs/musnim.
-
-La afinación pitagórica 3-límite y la entonación justa 5-límite
-son modelos que el video compara con precisión, sin atribuir
-sus proporciones exactas a una ejecución orquestal.
-
-## Trabajo pendiente
-
-- Fijar LilyPond estable 2.26.0 como referencia y probar su salida SVG efectiva.
-- Animar noteheads seleccionados por identificadores semánticos.
-- Cotejar compases 1–21 de la partitura de Joseph Aibl.
-- Construir eventos musicales tipados y relaciones partitura/tiempo.
-- Primer MP4 de prueba producido en Windows (480p15; 30 animaciones).
-- Auditar visualmente los nodos SVG `<text>` omitidos por Manim 0.22.0
-  (los SVG actuales de ZAR-001 no contienen `<text>`; volver a comprobarlo
-  cuando la partitura incluya letra, dinámicas o indicaciones textuales).
-- Render validado en macOS (05-12-2026); falta probarlo en Linux.
+1. **Separación estricta núcleo puro / capa Manim (PEP 562):**
+   Hacer `import musnim` no importa Manim ni Cairo. Toda la aritmética racional, extracción de eventos, asociación de líneas adicionales, selección musical, `TempoMap`, reloj *frame-locked*, geometría de vistas, planificación de escritura, síntesis de audio, scaffolding y CLI corren en Python puro y se prueban en CI sobre Windows, macOS y Linux.
+2. **Manifiesto automático 1:1 independiente del orden DOM:**
+   `musnim.ily` etiqueta automáticamente cada cabeza de nota (`data-musnim-id`) y cada capa gráfica (`data-musnim-role`) en LilyPond 2.26.0 y genera `<base>.events.json` con inicios y duraciones exactas (`Fraction`), alturas, compases, pentagramas, voces, ligaduras, silencios, dinámicas y marcas.
+3. **SVG 100 % vectorial (`0 <text>`):**
+   `svg_text.py` vectoriza todo elemento `<text>` (dinámicas, números de compás, grupos irregulares, indicaciones de tempo/expresión y letras) a `<path>` mediante PyCairo con resolución multiplataforma de fuentes, evitando cualquier pérdida tipográfica en `SVGMobject` de Manim.
+4. **Líneas adicionales exactas por geometría:**
+   `ledger_lines.py` asocia cada segmento de `LedgerLineSpanner` a las cabezas que lo requieren tanto sobre `DrawingScore` como directamente sobre el SVG (`associate_ledgers_from_svg`), sin depender del signo del eje Y ni dejar segmentos huérfanos.
+5. **Reloj *frame-locked* sin deriva acumulada:**
+   `timeline.py` cuantiza cada espera y duración de animación a múltiplos enteros de fotograma (`frame_locked_step_budget`), manteniendo la deriva acumulada estrictamente `< 0.5` fotogramas incluso en pasajes *Presto* de `10+` ataques/s a 30 y 60 fps.
+6. **Extensibilidad y sincronización *upstream*:**
+   El núcleo de Manim Community permanece intacto salvo el aislamiento de `conftest.py` en la raíz del fork. Todo el código de Musnim vive en `extensions/musnim`, `projects/`, `scripts/` y `docs/musnim/`.
+7. **Ética de audio externo:**
+   La síntesis interna (`note_event_audio.py`) sirve para validación, análisis y demostración con 5 timbres musicales; las grabaciones externas autorizadas se conectan opcionalmente mediante `external_audio_path` en `ScorePlayer` y nunca se suben al repositorio público sin licencia verificable.

@@ -4,16 +4,32 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "manim-musnim"
-version = "0.1.0a0"
-description = "Open musical visualization tools for Manim Community"
+version = "0.1.0"
+description = "Open musical engraving, analysis, and calligraphic animation engine built alongside Manim Community"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 authors = [{name = "Musnim contributors"}]
+keywords = ["manim", "music", "lilypond", "music-theory", "animation", "notation", "tonnetz"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 dependencies = ["manim>=0.22,<0.23", "numpy>=2.1"]
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
+
+[project.scripts]
+musnim = "musnim.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
