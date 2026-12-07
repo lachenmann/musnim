@@ -94,10 +94,9 @@ def frame_locked_step_budget(
         raise ValueError(f"FPS inválido: {fps!r}")
     frame_dt = 1.0 / float(fps)
     gap = target_time - current_renderer_time
-    wait_before = gap if gap > frame_dt * 0.5 else 0.0
-    projected_start = current_renderer_time + (
-        round(wait_before * fps) / fps if wait_before > 0.0 else 0.0
-    )
+    wait_frames = max(1, round(gap * fps)) if gap > frame_dt * 0.5 else 0
+    wait_before = wait_frames / float(fps) if wait_frames > 0 else 0.0
+    projected_start = current_renderer_time + wait_before
     remaining = max(frame_dt, next_time - projected_start)
     # Quantize to an integer number of frames that does not overshoot next_time.
     raw_anim = min(max_anim_seconds, remaining)
