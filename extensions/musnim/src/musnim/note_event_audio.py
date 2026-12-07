@@ -259,12 +259,15 @@ def _render_tone_waveform(
         return attack * release * (partials + hammer)
 
     if timbre == "harpsichord":
-        # Brisk quill pluck (~4ms), rich bright upper partials, lively decay for counterpoint clarity.
-        attack = 1.0 - np.exp(-t / 0.0018)
-        release_dur = min(0.045, max(0.015, 0.20 * length))
-        release = np.clip((length - t) / release_dur, 0.0, 1.0)
+        # Brisk quill pluck (~3.5ms), raised-cosine anti-click release, lively decay for Presto bursts.
+        attack = 1.0 - np.exp(-t / 0.0016)
+        # Brief 3ms micro-separation on rapid repeated notes (<0.14s) so every re-attack reads cleanly.
+        eff_len = max(0.012, length - (0.004 if length <= 0.14 else 0.0))
+        release_dur = min(0.038, max(0.012, 0.24 * eff_len))
+        rel_frac = np.clip((eff_len - t) / release_dur, 0.0, 1.0)
+        release = 0.5 * (1.0 - np.cos(np.pi * rel_frac))
         pitch_factor = float(np.clip(np.log2(max(frequency, 65.0) / 261.63), -1.0, 2.5))
-        base_decay = max(0.95, 1.45 + 0.35 * pitch_factor)
+        base_decay = max(1.15, 1.75 + 0.38 * pitch_factor)
 
         weights = (1.00, 0.62, 0.44, 0.30, 0.22, 0.15, 0.11, 0.08, 0.055, 0.038)
         partials = np.zeros_like(t)
@@ -357,6 +360,9 @@ def synthesize_scheduled_notes(
         peak = max(float(np.max(np.abs(samples))), 1.0)
         headroom = 1.0
     else:
+        # Remove any tiny DC bias before normalizing rapid repeated-note bursts.
+        if len(samples) > 0:
+            samples = samples - float(np.mean(samples))
         peak = max(float(np.max(np.abs(samples))), 1e-6)
         headroom = 0.94
 

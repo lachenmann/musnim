@@ -455,6 +455,8 @@ class ScorePlayer:
                 tied_members_by_root.setdefault(nid, [nid])
 
         camera_active_sys: int | None = active_sys if follow_systems else None
+        prev_view_midis: frozenset[int] = frozenset()
+        prev_retrigger_counts: dict[int, int] = {}
         for idx, step in enumerate(timeline.steps):
             next_time = (
                 timeline.steps[idx + 1].time_seconds
@@ -652,7 +654,14 @@ class ScorePlayer:
                     anims.append(playhead.animate.become(target_line))
 
             if bound_views:
-                pitch_state = active_pitch_state_from_step(step, timeline=timeline)
+                pitch_state = active_pitch_state_from_step(
+                    step,
+                    timeline=timeline,
+                    previous_midis=prev_view_midis,
+                    previous_retrigger_counts=prev_retrigger_counts,
+                )
+                prev_view_midis = pitch_state.active_midis
+                prev_retrigger_counts = dict(pitch_state.retrigger_counts)
                 for view in bound_views:
                     view.update_from_state(pitch_state)
 

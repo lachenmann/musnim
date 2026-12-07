@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from manim import (
     Circle,
     Line,
+    ManimColor,
     ORIGIN,
     Polygon,
     Rectangle,
@@ -22,6 +23,7 @@ from manim import (
     Text,
     VGroup,
     VMobject,
+    interpolate_color,
 )
 import numpy as np
 
@@ -176,6 +178,7 @@ class PianoKeyboardView(VGroup):
 
         self.current_state: ActivePitchState = ActivePitchState.empty()
         self.active_midis: frozenset[int] = frozenset()
+        self.retriggered_midis: frozenset[int] = frozenset()
 
     def key_mobject(self, pitch_or_midi: str | int) -> Rectangle:
         """Return the Rectangle Mobject for a pitch name or MIDI note inside the range."""
@@ -183,27 +186,56 @@ class PianoKeyboardView(VGroup):
         return self._key_mobs[spec.midi]
 
     def update_from_state(self, state: ActivePitchState) -> PianoKeyboardView:
-        """Instantly highlight active keys (including tied sustains) and release inactive ones."""
+        """Instantly highlight active keys with visible re-articulation pulse on repeated notes."""
         self.current_state = state
         active_in_range: set[int] = set()
+        retrig_in_range: set[int] = set()
+        bright_flash = ManimColor("#FFFDF0")
+        deep_accent = ManimColor("#7C320B")
 
         for midi, rect in self._key_mobs.items():
             is_black = self._key_is_black[midi]
             if midi in state.active_midis:
                 active_in_range.add(midi)
-                color = _resolve_color(
-                    state.midi_to_voices.get(midi, ()),
-                    state.midi_to_staves.get(midi, ()),
-                    self.voice_colors,
-                    self.staff_colors,
-                    self.active_color,
+                base_color = ManimColor(
+                    _resolve_color(
+                        state.midi_to_voices.get(midi, ()),
+                        state.midi_to_staves.get(midi, ()),
+                        self.voice_colors,
+                        self.staff_colors,
+                        self.active_color,
+                    )
                 )
-                if is_black:
-                    rect.set_fill(color=color, opacity=0.98)
-                    rect.set_stroke(color="#FFF6E0", width=1.2, opacity=0.95)
+                is_attack = midi in state.attack_midis
+                is_retrig = midi in state.retriggered_midis
+                count = state.retrigger_counts.get(midi, 1)
+
+                if is_retrig:
+                    retrig_in_range.add(midi)
+                    # Alternate luminous strike vs. deep saturated strike on every consecutive repetition.
+                    if count % 2 == 0:
+                        color = interpolate_color(base_color, deep_accent, 0.42)
+                        stroke_c = "#F5B041"
+                        stroke_w = 1.3
+                    else:
+                        color = interpolate_color(base_color, bright_flash, 0.58)
+                        stroke_c = "#FFFFFF"
+                        stroke_w = 2.6
+                    opacity = 1.0
+                elif is_attack:
+                    color = interpolate_color(base_color, bright_flash, 0.25)
+                    stroke_c = "#FFF8E0" if is_black else "#FFFFFF"
+                    stroke_w = 1.6
+                    opacity = 0.98
                 else:
-                    rect.set_fill(color=color, opacity=0.95)
-                    rect.set_stroke(color=self.white_key_stroke, width=1.1, opacity=1.0)
+                    # Sustained / tied note: calmer matte glow distinct from fresh strikes.
+                    color = base_color
+                    stroke_c = "#FFF6E0" if is_black else self.white_key_stroke
+                    stroke_w = 1.1
+                    opacity = 0.84
+
+                rect.set_fill(color=color, opacity=opacity)
+                rect.set_stroke(color=stroke_c, width=stroke_w, opacity=0.98)
                 if midi in self._octave_labels:
                     self._octave_labels[midi].set_color(self.active_label_color)
             else:
@@ -217,6 +249,7 @@ class PianoKeyboardView(VGroup):
                     self._octave_labels[midi].set_color(self.octave_label_color)
 
         self.active_midis = frozenset(active_in_range)
+        self.retriggered_midis = frozenset(retrig_in_range)
         return self
 
     def clear(self) -> PianoKeyboardView:

@@ -358,32 +358,39 @@ def calligraphic_draw(
 ) -> Animation:
     """Create the appropriate Manim writing animation for a LilyPond score element.
 
-    - Linear/curved roles (``staff``, ``barline``, ``ledger``, ``stem``, ``beam``,
-      ``tie``, ``slur``, ``hairpin``, ``tuplet-bracket``, ``brace``) use
-      ``DirectionalStrokeDraw``.
-    - Filled glyph roles (``notehead``, ``clef``, ``key``, ``meter``, ``accidental``,
-      ``dynamic``, ``tempo``, ``text-script``, ``bar-number``, ``rest``, ``dots``,
-      ``flag``, ``articulation``) use ``CalligraphicDraw`` (outline -> fill).
+    Automatically compresses ``outline_fraction`` and ``lag_ratio`` on rapid
+    Presto budgets (``run_time <= 0.11 s``) so 1-3 frame strokes flash cleanly
+    and restore exact original ``fill_opacity`` / ``stroke_width`` on finish.
     """
+    eff_rt = max(1e-3, float(run_time))
+    eff_outline = float(outline_fraction)
+    eff_lag = float(lag_ratio)
+    if eff_rt <= 0.05:
+        eff_outline = min(eff_outline, 0.30)
+        eff_lag = 0.0
+    elif eff_rt <= 0.11:
+        eff_outline = min(eff_outline, 0.40)
+        eff_lag = min(eff_lag, 0.04)
+
     style = draw_style_for_role(role) if role is not None else "calligraphic"
     if style == "stroke":
         return DirectionalStrokeDraw(
             mobject,
             target_color=target_color,
             draw_stroke_width=draw_stroke_width,
-            lag_ratio=lag_ratio,
+            lag_ratio=eff_lag,
             orient_ltr=(role in {"staff", "ledger", "beam", "hairpin", "tie", "slur"}),
             style_cache=style_cache,
-            run_time=run_time,
+            run_time=eff_rt,
         )
     return CalligraphicDraw(
         mobject,
         target_color=target_color,
         draw_stroke_width=draw_stroke_width,
-        outline_fraction=outline_fraction,
-        lag_ratio=lag_ratio,
+        outline_fraction=eff_outline,
+        lag_ratio=eff_lag,
         style_cache=style_cache,
-        run_time=run_time,
+        run_time=eff_rt,
     )
 
 

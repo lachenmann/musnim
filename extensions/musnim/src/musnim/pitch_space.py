@@ -726,6 +726,14 @@ class ActivePitchState:
     pc_to_staves: Mapping[int, tuple[str, ...]]
     bass_pitch: str | None = None
     bass_midi: int | None = None
+    attack_midis: frozenset[int] = frozenset()
+    sustained_midis: frozenset[int] = frozenset()
+    retriggered_midis: frozenset[int] = frozenset()
+    retrigger_counts: Mapping[int, int] = ()  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.retrigger_counts, dict):
+            object.__setattr__(self, "retrigger_counts", dict(self.retrigger_counts))
 
     @classmethod
     def empty(cls, time_seconds: float = 0.0, beat: Fraction | None = None) -> ActivePitchState:
@@ -741,6 +749,10 @@ class ActivePitchState:
             pc_to_staves={},
             bass_pitch=None,
             bass_midi=None,
+            attack_midis=frozenset(),
+            sustained_midis=frozenset(),
+            retriggered_midis=frozenset(),
+            retrigger_counts={},
         )
 
     @property
@@ -771,8 +783,15 @@ def build_active_pitch_state(
     *,
     beat: Fraction | None = None,
     time_seconds: float = 0.0,
+    previous_midis: Iterable[int] = (),
+    previous_retrigger_counts: Mapping[int, int] | None = None,
 ) -> ActivePitchState:
-    """Assemble an immutable ``ActivePitchState`` from sounding note snapshots."""
+    """Assemble an immutable ``ActivePitchState`` from sounding note snapshots.
+
+    Explicitly separates freshly attacked keys (``attack_midis``), sustained/tied
+    keys (``sustained_midis``), and consecutive repeated-note re-articulations
+    (``retriggered_midis`` + ``retrigger_counts``).
+    """
     ordered = tuple(sorted(snapshots, key=lambda s: (s.midi, s.note_id)))
     if not ordered:
         return ActivePitchState.empty(time_seconds=time_seconds, beat=beat)
@@ -781,8 +800,13 @@ def build_active_pitch_state(
     midi_staves: dict[int, list[str]] = defaultdict(list)
     pc_voices: dict[int, list[str]] = defaultdict(list)
     pc_staves: dict[int, list[str]] = defaultdict(list)
+    attack_set: set[int] = set()
+    all_midis_set: set[int] = set()
 
     for snap in ordered:
+        all_midis_set.add(snap.midi)
+        if not snap.is_sustained:
+            attack_set.add(snap.midi)
         if snap.voice and snap.voice not in midi_voices[snap.midi]:
             midi_voices[snap.midi].append(snap.voice)
         if snap.staff and snap.staff not in midi_staves[snap.midi]:
@@ -792,12 +816,27 @@ def build_active_pitch_state(
         if snap.staff and snap.staff not in pc_staves[snap.pitch_class]:
             pc_staves[snap.pitch_class].append(snap.staff)
 
+    prev_set = frozenset(previous_midis)
+    prev_counts = previous_retrigger_counts or {}
+    attack_midis = frozenset(attack_set)
+    sustained_midis = frozenset(all_midis_set - attack_set)
+    retriggered_midis = attack_midis & prev_set
+
+    retrigger_counts: dict[int, int] = {}
+    for midi in all_midis_set:
+        if midi in retriggered_midis:
+            retrigger_counts[midi] = prev_counts.get(midi, 1) + 1
+        elif midi in attack_midis:
+            retrigger_counts[midi] = 1
+        elif midi in prev_counts:
+            retrigger_counts[midi] = prev_counts[midi]
+
     bass = ordered[0]
     return ActivePitchState(
         beat=beat,
         time_seconds=float(time_seconds),
         notes=ordered,
-        active_midis=frozenset(s.midi for s in ordered),
+        active_midis=frozenset(all_midis_set),
         active_pitch_classes=frozenset(s.pitch_class for s in ordered),
         midi_to_voices={k: tuple(v) for k, v in midi_voices.items()},
         midi_to_staves={k: tuple(v) for k, v in midi_staves.items()},
@@ -805,6 +844,10 @@ def build_active_pitch_state(
         pc_to_staves={k: tuple(v) for k, v in pc_staves.items()},
         bass_pitch=bass.pitch,
         bass_midi=bass.midi,
+        attack_midis=attack_midis,
+        sustained_midis=sustained_midis,
+        retriggered_midis=retriggered_midis,
+        retrigger_counts=retrigger_counts,
     )
 
 
@@ -813,16 +856,17 @@ def active_pitch_state_from_step(
     *,
     timeline: ScoreTimeline | None = None,
     previously_active: Mapping[str, ScheduledNote] | None = None,
+    previous_midis: Iterable[int] = (),
+    previous_retrigger_counts: Mapping[int, int] | None = None,
     active_ties_out: Iterable[str] = (),
 ) -> ActivePitchState:
-    """Convert a ``TimelineStep`` into an ``ActivePitchState`` respecting ties and overlaps.
-
-    When ``timeline`` is provided, all currently sounding notes at ``step.time_seconds``
-    (including notes sustained across earlier attacks or tie continuations) are resolved
-    directly from the exact ``ScoreTimeline``. Otherwise, ``previously_active`` is updated
-    using ``step.releases`` (keeping notes in ``active_ties_out``) and ``step.attacks``.
-    """
+    """Convert a ``TimelineStep`` into an ``ActivePitchState`` respecting ties, overlaps, and re-attacks."""
     attack_ids = {item.event.id for item in step.attacks}
+    # If caller didn't pass previous_midis explicitly, infer from step.releases for repeated notes.
+    inferred_prev: set[int] = set(previous_midis)
+    if not inferred_prev and step.releases:
+        for rel in step.releases:
+            inferred_prev.add(pitch_to_midi(rel.event.pitch))
 
     if timeline is not None:
         sounding = timeline.active_notes_at(step.time_seconds)
@@ -843,11 +887,18 @@ def active_pitch_state_from_step(
             for item in sounding
         ]
         return build_active_pitch_state(
-            snapshots, beat=step.beat, time_seconds=step.time_seconds
+            snapshots,
+            beat=step.beat,
+            time_seconds=step.time_seconds,
+            previous_midis=inferred_prev,
+            previous_retrigger_counts=previous_retrigger_counts,
         )
 
     ties_out = set(active_ties_out)
     current: dict[str, ScheduledNote] = dict(previously_active or {})
+    if previously_active:
+        for item in previously_active.values():
+            inferred_prev.add(pitch_to_midi(item.event.pitch))
     for rel in step.releases:
         if rel.event.id not in ties_out:
             current.pop(rel.event.id, None)
@@ -873,5 +924,9 @@ def active_pitch_state_from_step(
         for item in current.values()
     ]
     return build_active_pitch_state(
-        snapshots, beat=step.beat, time_seconds=step.time_seconds
+        snapshots,
+        beat=step.beat,
+        time_seconds=step.time_seconds,
+        previous_midis=inferred_prev,
+        previous_retrigger_counts=previous_retrigger_counts,
     )
