@@ -1,0 +1,36 @@
+{
+  "schema": "musnim.note-events.v0.2",
+  "project": "ZAR-001",
+  "lilypond_source": "polyphonic_ledgers.ly",
+  "scope": "Estudio didáctico polifónico (acordes, dos voces, PianoStaff y dos sistemas) para validar M3.2. No es transcripción literal de los compases 1–21 de Strauss.",
+  "beat_unit": "quarter",
+  "events": [
+    {"id": "b-1", "pitch": "C2", "onset_beats": 0, "duration_beats": 2, "staff": "lh", "voice": "bass", "chord_id": "lh-1"},
+    {"id": "b-2", "pitch": "C3", "onset_beats": 0, "duration_beats": 2, "staff": "lh", "voice": "bass", "chord_id": "lh-1"},
+    {"id": "a-1", "pitch": "C4", "onset_beats": 0, "duration_beats": 2, "staff": "rh", "voice": "alto"},
+    {"id": "s-1", "pitch": "G4", "onset_beats": 0, "duration_beats": 1, "staff": "rh", "voice": "soprano"},
+
+    {"id": "s-2", "pitch": "C5", "onset_beats": 1, "duration_beats": 1, "staff": "rh", "voice": "soprano"},
+
+    {"id": "b-3", "pitch": "E4", "onset_beats": 2, "duration_beats": 2, "staff": "lh", "voice": "bass"},
+    {"id": "a-2", "pitch": "C4", "onset_beats": 2, "duration_beats": 2, "staff": "rh", "voice": "alto"},
+    {"id": "s-3", "pitch": "G5", "onset_beats": 2, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "rh-maj"},
+    {"id": "s-4", "pitch": "C6", "onset_beats": 2, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "rh-maj"},
+
+    {"id": "b-4", "pitch": "C2", "onset_beats": 4, "duration_beats": 2, "staff": "lh", "voice": "bass"},
+    {"id": "a-3", "pitch": "G3", "onset_beats": 4, "duration_beats": 2, "staff": "rh", "voice": "alto"},
+    {"id": "s-5", "pitch": "Eb5", "onset_beats": 4, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "rh-min"},
+    {"id": "s-6", "pitch": "C6", "onset_beats": 4, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "rh-min"},
+
+    {"id": "b-5", "pitch": "G2", "onset_beats": 6, "duration_beats": 2, "staff": "lh", "voice": "bass"},
+    {"id": "a-4", "pitch": "B3", "onset_beats": 6, "duration_beats": 2, "staff": "rh", "voice": "alto"},
+    {"id": "s-7", "pitch": "G5", "onset_beats": 6, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "rh-dom"},
+    {"id": "s-8", "pitch": "B5", "onset_beats": 6, "duration_beats": 2, "staff": "rh", "voice": "soprano", "chord_id": "rh-dom"},
+
+    {"id": "b-6", "pitch": "C2", "onset_beats": 8, "duration_beats": 4, "staff": "lh", "voice": "bass", "chord_id": "lh-end"},
+    {"id": "b-7", "pitch": "C3", "onset_beats": 8, "duration_beats": 4, "staff": "lh", "voice": "bass", "chord_id": "lh-end"},
+    {"id": "a-5", "pitch": "C4", "onset_beats": 8, "duration_beats": 4, "staff": "rh", "voice": "alto"},
+    {"id": "s-9", "pitch": "E5", "onset_beats": 8, "duration_beats": 4, "staff": "rh", "voice": "soprano", "chord_id": "rh-end"},
+    {"id": "s-10", "pitch": "C6", "onset_beats": 8, "duration_beats": 4, "staff": "rh", "voice": "soprano", "chord_id": "rh-end"}
+  ]
+}

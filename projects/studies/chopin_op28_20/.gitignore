@@ -1,0 +1,4 @@
+_build/
+audio/*.wav
+__pycache__/
+*.pyc
